@@ -1,0 +1,11 @@
+{
+  "name": "لقطة — نظام فواتير الموزعين",
+  "short_name": "لقطة",
+  "description": "استلام البضاعة بالصورة، البيع باللوكيشن، والفاتورة المطبوعة.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F2F5F3",
+  "theme_color": "#0E7A50",
+  "lang": "ar",
+  "dir": "rtl"
+}

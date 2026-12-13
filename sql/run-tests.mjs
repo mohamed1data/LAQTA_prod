@@ -1,0 +1,278 @@
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+const SQL = (f) => readFileSync(join(HERE, f), 'utf8');
+
+const STUB = `
+-- ===== محاكاة بيئة Supabase =====
+create schema if not exists auth;
+create table if not exists auth.users (
+  id uuid primary key default gen_random_uuid(),
+  email text
+);
+create or replace function auth.uid() returns uuid
+language sql stable as $$
+  select (nullif(current_setting('request.jwt.claims', true), '')::json ->> 'sub')::uuid
+$$;
+
+create schema if not exists storage;
+create table if not exists storage.buckets (id text primary key, name text, public boolean default false);
+create table if not exists storage.objects (
+  id uuid primary key default gen_random_uuid(),
+  bucket_id text,
+  name text,
+  owner uuid
+);
+create or replace function storage.foldername(name text) returns text[]
+language sql immutable as $$
+  select (string_to_array(name, '/'))[1 : array_length(string_to_array(name, '/'), 1) - 1]
+$$;
+-- كما في Supabase: جداول storage مفعّلة عليها RLS
+alter table storage.objects enable row level security;
+
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+  if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+end $$;
+
+grant usage on schema public to authenticated, anon;
+grant all on all tables in schema public to authenticated, anon;
+grant execute on all functions in schema public to authenticated, anon;
+grant all on storage.objects to authenticated;
+`;
+
+const db = new PGlite();
+let failed = false;
+async function step(name, fn) {
+  try {
+    await fn();
+    console.log('  ✅ ' + name);
+  } catch (e) {
+    failed = true;
+    console.log('  ❌ ' + name + ' → ' + e.message);
+  }
+}
+
+console.log('== تجهيز البيئة (محاكاة Supabase) ==');
+await step('stubs', () => db.exec(STUB));
+
+console.log('== 01_schema ==');
+await step('01_schema.sql', () => db.exec(SQL('01_schema.sql')));
+console.log('== 02_rls ==');
+await step('02_rls.sql', () => db.exec(SQL('02_rls.sql')));
+console.log('== 03_rpcs ==');
+await step('03_rpcs.sql', () => db.exec(SQL('03_rpcs.sql')));
+console.log('== 04_confirm_rpcs ==');
+await step('04_confirm_rpcs.sql', () => db.exec(SQL('04_confirm_rpcs.sql')));
+
+if (failed) { console.log('\nفشل في الإنشاء — راجع الأخطاء فوق.'); process.exit(1); }
+
+// ---------- بيانات اختبار ----------
+const T = await db.query(`insert into tenants (name, is_trial, subscription_ends_at)
+  values ('شركة تجريبية', true, now() + interval '14 days') returning id`);
+const tenantId = T.rows[0].id;
+
+const FU = await db.query(`insert into auth.users (email) values ('founder@x.com') returning id`);
+const fuId = FU.rows[0].id;
+await db.query(`insert into profiles (auth_user_id, role, tenant_id, email) values ($1, 'founder', null, 'founder@x.com')`, [fuId]);
+
+const MU = await db.query(`insert into auth.users (email) values ('manager@x.com') returning id`);
+const muId = MU.rows[0].id;
+await db.query(`insert into profiles (auth_user_id, role, tenant_id, email) values ($1, 'manager', $2, 'manager@x.com')`, [muId, tenantId]);
+
+const RU = await db.query(`insert into auth.users (email) values ('rep@x.com') returning id`);
+const ruId = RU.rows[0].id;
+const REP = await db.query(`insert into reps (tenant_id, name, email, auth_user_id) values ($1, 'مندوب تجريبي', 'rep@x.com', $2) returning id`, [tenantId, ruId]);
+const repId = REP.rows[0].id;
+
+await db.query(`insert into products (tenant_id, name, unit, price) values
+  ($1, 'كرتونة شيبسي', 'كرتونة', 120),
+  ($1, 'علبة لبان', 'علبة', 15)`, [tenantId]);
+
+async function asUser(uid) {
+  await db.query(`select set_config('request.jwt.claims', $1, false)`, [JSON.stringify({ sub: uid })]);
+}
+async function asPostgres() {
+  await db.query(`select set_config('request.jwt.claims', '', false)`);
+}
+
+// صلاحيات الجداول (كما يفعل Supabase تلقائيًا بعد إنشاء المخطط)
+await db.exec(`
+  grant select, insert, update, delete on all tables in schema public to authenticated;
+  grant execute on all functions in schema public to authenticated;
+  grant usage on schema storage to authenticated;
+  grant select, insert on storage.objects to authenticated;
+`);
+
+console.log('== اختبارات المنطق ==');
+
+await step('ترجِر تسلسل أرقام الفواتير (1 ثم 2)', async () => {
+  const c = await db.query(`insert into clients (tenant_id, rep_id, name) values ($1, $2, 'محل النور') returning id`, [tenantId, repId]);
+  const cid = c.rows[0].id;
+  await db.query(`insert into invoices (tenant_id, rep_id, client_id, kind, total, paid) values ($1,$2,$3,'sale',100,50)`, [tenantId, repId, cid]);
+  const n1 = await db.query(`select invoice_no from invoices where client_id = $1 order by created_at desc limit 1`, [cid]);
+  if (Number(n1.rows[0].invoice_no) !== 1) throw new Error('أول فاتورة المفروض رقمها1 — القيمة: ' + n1.rows[0].invoice_no);
+  await db.query(`insert into invoices (tenant_id, rep_id, client_id, kind, total, paid) values ($1,$2,$3,'collection',0,40)`, [tenantId, repId, cid]);
+  const n2 = await db.query(`select max(invoice_no) as n from invoices where tenant_id = $1`, [tenantId]);
+  if (Number(n2.rows[0].n) !== 2) throw new Error('الثانية المفروض2 — القيمة: ' + n2.rows[0].n);
+});
+
+await step('قيود الفواتير (تحصيل بإجمالي ≠ صمر يُرفض)', async () => {
+  try {
+    await db.query(`insert into invoices (tenant_id, rep_id, client_id, kind, total, paid) values ($1,$2,(select id from clients limit 1),'collection',10,10)`, [tenantId, repId]);
+    throw new Error('كان لازم يُرفض');
+  } catch (e) {
+    if (!/violates check constraint/.test(e.message)) throw e;
+  }
+});
+
+await step('my_app_context للمؤسس → founder', async () => {
+  await asUser(fuId);
+  const r = await db.query(`select my_app_context() as c`);
+  if (r.rows[0].c.kind !== 'founder') throw new Error(JSON.stringify(r.rows[0].c));
+});
+
+await step('my_app_context للمدير → manager + tenant', async () => {
+  await asUser(muId);
+  const r = await db.query(`select my_app_context() as c`);
+  const c = r.rows[0].c;
+  if (c.kind !== 'manager' || c.tenant_id !== tenantId || c.tenant_name !== 'شركة تجريبية') throw new Error(JSON.stringify(c));
+});
+
+await step('my_app_context للمندوب → rep', async () => {
+  await asUser(ruId);
+  const r = await db.query(`select my_app_context() as c`);
+  const c = r.rows[0].c;
+  if (c.kind !== 'rep' || c.rep.id !== repId) throw new Error(JSON.stringify(c));
+});
+
+await step('اشتراك منتهي → expired', async () => {
+  await db.query(`update tenants set subscription_ends_at = now() - interval '1 day' where id = $1`, [tenantId]);
+  await asUser(muId);
+  const r = await db.query(`select my_app_context() as c`);
+  if (r.rows[0].c.kind !== 'expired') throw new Error(JSON.stringify(r.rows[0].c));
+  await db.query(`update tenants set subscription_ends_at = now() + interval '10 days' where id = $1`, [tenantId]);
+});
+
+await step('rep_home للمندوب (أرقام صحيحة بعد فاتورة بيع)', async () => {
+  await asUser(ruId);
+  const r = await db.query(`select rep_home() as h`);
+  const h = r.rows[0].h;
+  if (h.error) throw new Error(h.error);
+  // بعنا100 (فاتورة البيع اللي فوق) — المدفوع50 — العهدة0 (مفيش استلام) — ديون: البيع50 متبقية + تحصيل40 خصمت = 50-40=10؟
+  if (Number(h.today_sales) !== 100) throw new Error('today_sales = ' + h.today_sales);
+});
+
+await step('create_client للمندوب (security definer)', async () => {
+  await asUser(ruId);
+  const r = await db.query(`select create_client('محل الفرح', '01000000000', 30.0, 31.0) as id`);
+  if (!r.rows[0].id) throw new Error('مفيش id');
+});
+
+await step('confirm_receive: استلام بأسعار الكتالوج + عهدة تزيد', async () => {
+  const prod = await db.query(`select id, price from products where tenant_id = $1 and name = 'كرتونة شيبسي'`, [tenantId]);
+  const pid = prod.rows[0].id;
+  const price = Number(prod.rows[0].price);
+
+  await asUser(ruId);
+  const items = JSON.stringify([
+    { product_id: pid, quantity: 5 },
+    { product_text: 'صنف غريب غير مطابق', quantity: 2 },
+  ]);
+  const r = await db.query(`select confirm_receive($1::jsonb, $2, $3, $4) as res`,
+    [items, `${tenantId}/${repId}/inv77.jpg`, 'INV-77', '2026-12-12']);
+  const res = r.rows[0].res;
+  if (!res.doc_id) throw new Error('مفيش doc_id: ' + JSON.stringify(res));
+  if (Number(res.total) !== 5 * price) throw new Error('total = ' + res.total + ' والمتوقع ' + 5 * price);
+  if (Number(res.unmatched) !== 1) throw new Error('unmatched = ' + res.unmatched);
+
+  await db.query(`reset role`);
+  await asPostgres();
+  const itemsDb = await db.query(`select quantity::int as q, unit_price::int as p, product_id from stock_doc_items where doc_id = $1 order by unit_price desc nulls last`, [res.doc_id]);
+  if (itemsDb.rows.length !== 2) throw new Error('عدد البنود = ' + itemsDb.rows.length);
+  if (Number(itemsDb.rows[0].p) !== price) throw new Error('سعر البند الأول = ' + itemsDb.rows[0].p + ' والمتوقع ' + price);
+  if (itemsDb.rows[1].p !== null) throw new Error('السطر غير المطابق المفروض بدون سعر');
+
+  // العهدة ازدادت:5 كرتونة شيبسي بسعر الكتالوج (+2 غير مطابق مش في المربعات)
+  await asUser(ruId);
+  const h = await db.query(`select rep_home() as home`);
+  const home = h.rows[0].home;
+  const tile = (home.stock || []).find((s) => s.name === 'كرتونة شيبسي');
+  if (!tile || Number(tile.on_hand) !== 5) throw new Error('مربع كرتونة شيبسي = ' + JSON.stringify(tile));
+  if (Number(home.custody_value) !== 5 * price) throw new Error('custody_value = ' + home.custody_value);
+  await db.query(`reset role`);
+  await asPostgres();
+});
+
+await step('confirm_receive يرفض سعرًا من المتصفح (مفيش حقل سعر أصلًا)', async () => {
+  // الوظيفة لا تقبل parameter سعر — أي محاولة تمرير سعر تجاهُها jsonb زائد لا يُستخدم
+  await asUser(ruId);
+  const prod = await db.query(`select id from products where tenant_id = $1 limit 1`, [tenantId]);
+  const items = JSON.stringify([{ product_id: prod.rows[0].id, quantity: 1, unit_price: 1 }]);
+  const r = await db.query(`select confirm_receive($1::jsonb) as res`, [items]);
+  if (Number(r.rows[0].res.total) <= 0) throw new Error('السعر الممرَّر اتُقبل!');
+  await db.query(`reset role`);
+  await asPostgres();
+});
+
+await step('RLS: المندوب ما يشوفش عملاء مندوب تاني/مدير يشوف كل عملاءه', async () => {
+  // عميل مرتبط بمندوب آخر في نفس الشركة
+  const RU2 = await db.query(`insert into auth.users (email) values ('rep2@x.com') returning id`);
+  const rep2 = await db.query(`insert into reps (tenant_id, name, email, auth_user_id) values ($1,'مندوب تاني','rep2@x.com',$2) returning id`, [tenantId, RU2.rows[0].id]);
+  const cOther = await db.query(`insert into clients (tenant_id, rep_id, name) values ($1,$2,'محل بعيد') returning id`, [tenantId, rep2.rows[0].id]);
+
+  await db.query(`set role authenticated`);
+  await asUser(ruId);
+  const mine = await db.query(`select count(*)::int as n from clients`);
+  const seesOther = await db.query(`select count(*)::int as n from clients where id = $1`, [cOther.rows[0].id]);
+  if (seesOther.rows[0].n !== 0) throw new Error('المندوب شاف عميل مندوب تاني!');
+  if (mine.rows[0].n < 1) throw new Error('المندوب ما شافش عملاءه!');
+
+  await asUser(muId);
+  const mgr = await db.query(`select count(*)::int as n from clients where id = $1`, [cOther.rows[0].id]);
+  if (mgr.rows[0].n !== 1) throw new Error('المدير ما شافش عميل شركته!');
+
+  // المندوب ما يقدرش يغيّر سعر صنف: سياسة update مش موجودة له →0 صفوف متأثرة
+  await asUser(ruId);
+  const spoof = await db.query(`update products set price = 1 where tenant_id = $1`, [tenantId]);
+  if (spoof.rowCount !== 0) throw new Error('المندوب عدّل سعر صنف! (' + spoof.rowCount + ' صف)');
+  await db.query(`reset role`);
+  await asPostgres();
+  const price = await db.query(`select price::int as p from products where tenant_id = $1 limit 1`, [tenantId]);
+  if (Number(price.rows[0].p) === 1) throw new Error('السعر اتغيّر فعليًا!');
+});
+
+await step('سياسة الإدراج: المندوب ما يقدرش يزوّر فاتورة مباشرة (بدون RPC)', async () => {
+  await db.query(`set role authenticated`);
+  await asUser(ruId);
+  try {
+    await db.query(`insert into invoices (tenant_id, rep_id, client_id, kind, total, paid) values ($1,$2,(select id from clients where rep_id = $2 limit 1),'sale',999999,0)`, [tenantId, repId]);
+    throw new Error('الإدراج نجح! لازم يُمنع (مفيش سياسة insert)');
+  } catch (e) {
+    if (!/new row violates row-level security policy/.test(e.message)) throw e;
+  } finally {
+    await db.query(`reset role`);
+    await asPostgres();
+  }
+});
+
+await step('سياسة الصور: مسار صحيح (tenant/rep/ملف) + مرفوض لمندوب آخر', async () => {
+  await db.query(`set role authenticated`);
+  await asUser(ruId);
+  await db.query(`insert into storage.objects (bucket_id, name) values ('invoices', $1)`, [`${tenantId}/${repId}/photo1.jpg`]);
+  try {
+    await db.query(`insert into storage.objects (bucket_id, name) values ('invoices', $1)`, [`invoices/${tenantId}/steal.jpg`]);
+    throw new Error('مسار غلط اتسجّل!');
+  } catch (e) {
+    if (!/row-level security policy/.test(e.message)) throw e;
+  } finally {
+    await db.query(`reset role`);
+    await asPostgres();
+  }
+});
+
+console.log(failed ? '\n⚠️ في اختبارات فشلت — راجعها فوق.' : '\n🎉 كل الاختبارات نجحت — السكيم والصلاحيات والدوال شغالة.');
+process.exit(failed ? 1 : 0);

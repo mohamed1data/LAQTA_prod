@@ -1,0 +1,109 @@
+# لقطة (Laqta) — نظام فواتير الموزعين
+
+نظام ويب (PWA) لإدارة مبيعات وتوزيع للمناديب: **استلام البضاعة بصورة فاتورة → البيع باللوكيشن → الفاتورة المطبوعة/PDF/واتساب** — مع تحصيل ومرتجع وتسليم نقدية. متعدد الشركات (مؤسس ← شركة ← مندوب).
+
+> 📄 **المواصفات الكاملة:** [docs/spec.md](docs/spec.md) — اقرأها قبل أي تعديل.
+
+## المراحل
+| المرحلة | المحتوى | الحالة |
+|---|---|---|
+| **0** | السكيم + الصلاحيات + الدخول + هيكل الأدوار | ✅ جاهزة |
+| 1 | فلو المندوب: استلام (كاميرا→AI→تأكيد) + المربعات | ⬜ |
+| 2 | فلو البيع (5 خطوات) + الفاتورة + كل طرق الطباعة | ⬜ |
+| 3 | حساب الشركة: أصناف + مندوبين + فواتير | ⬜ |
+| 4 | التحصيل + المرتجع + تسليم نقدية | ⬜ |
+| 5 | المؤسس: شركات + اشتراكات | ⬜ |
+| 6 | تلميع الأوفلاين + اختبار35 متزامن | ⬜ |
+
+## الإعداد من الصفر
+
+### 1) مشروع Supabase جديد
+1. أنشئ مشروعًا جديدًا فاضيًا على [supabase.com](https://supabase.com).
+2. افتح **SQL Editor** وشغّل الملفات **بالترتيب** (من مجلد `sql/`):
+   - `01_schema.sql`
+   - `02_rls.sql`
+   - `03_rpcs.sql`
+   - `04_confirm_rpcs.sql`
+   > ⚠️ **مشروع جديد فاضي بس** — ما تشغّلهمش على قاعدة فيها بيانات.
+
+### 2) حساب المؤسس (أنت)
+1. **Authentication → Users → Add user** → اكتب إيميلك + كلمة سر → علّم **Auto Confirm User**.
+2. رجّع SQL Editor وشغّل (غيّل الإيميل):
+```sql
+insert into profiles (auth_user_id, role, email, full_name)
+select id, 'founder', 'YOU@EXAMPLE.COM', 'المؤسس'
+from auth.users where lower(email) = 'you@example.com'
+on conflict do nothing;
+```
+
+### 3) أول شركة + مديرها (يدويًا لحد ما تجهز لوحة المؤسس في المرحلة5)
+```sql
+-- أ) من Auth أنشئ حساب مدير الشركة (Auto Confirm) — إيميله: manager@company.com
+-- ب) أنشئ الشركة (التجربة14 يوم):
+insert into tenants (name, is_trial, subscription_ends_at)
+values ('شركة النور للتوزيع', true, now() + interval '14 days')
+returning id;   -- ← احتفظ بالـ id
+
+-- ج) اربط المدير بالشركة (استبدل القيم):
+insert into profiles (auth_user_id, role, tenant_id, email, full_name)
+select id, 'manager', 'TENANT-ID-HERE', 'manager@company.com', 'مدير الشركة'
+from auth.users where lower(email) = 'manager@company.com'
+on conflict do nothing;
+
+-- د) إعدادات الشركة (بتتعمل تلقائيًا بالترجِر، تأكد):
+select * from settings;
+```
+
+### 4) بيانات تجريبية (اختياري — لتجربة الشاشة)
+```sql
+-- مندوب: أنشئ له حساب Auth أولًا (Auto Confirm) ثم:
+insert into reps (tenant_id, name, email, auth_user_id)
+select 'TENANT-ID-HERE', 'مندوب تجريبي', 'rep@test.com', id
+from auth.users where lower(email) = 'rep@test.com';
+
+-- أصناف (الاسم = الصنف بوحدته):
+insert into products (tenant_id, name, unit, price) values
+  ('TENANT-ID-HERE', 'كرتونة شيبسي', 'كرتونة', 120),
+  ('TENANT-ID-HERE', 'علبة لبان', 'علبة', 15),
+  ('TENANT-ID-HERE', 'كرتونة كراتيه', 'كرتونة', 90);
+```
+
+### 5) متغيّرات البيئة
+انسخ `.env.example` إلى `.env.local` واملأ:
+| المتغيّر | منين |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | نفس الصفحة (الـ `sb_publishable_...`) |
+| `SUPABASE_SECRET_KEY` | نفس الصفحة (الـ `sb_secret_...`) — **Secret، بدون `NEXT_PUBLIC_`** |
+
+### 6) التشغيل محليًا
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm run test:sql   # اختبار السكيم + الصلاحيات + الدوال على قاعدة محلية (من غير Supabase)
+```
+
+> اختبار `test:sql` بيشغّل `sql/01→04` على PostgreSQL محلية (PGlite) مع محاكاة أدوار
+> (مؤسس/مدير/مندوب) — **شغّله قبل أي تعديل على ملفات SQL.**
+
+### 7) النشر
+- ارفع الريبو على GitHub → Import في **Vercel** → ضيف نفس المتغيّرات → Deploy.
+- على الموبايل: افتح الرابط في Chrome/Safari → «إضافة إلى الشاشة الرئيسية».
+
+## اختبار الأداء (قبل التشغيل الفعلي)
+قبل تشغيل الـ35 مندوب: شغّل محاكاة35 دخول/فتح متزامن وسجّل النتيجة (الفكرة موجودة في الريبو القديم `load-tests/`).
+
+## هيكل الملفات
+```
+app/            صفحات Next.js (page = بوابة الدخول، api/rep-account = حسابات المناديب)
+components/     Login · App (موجّه الأدوار) · RepShell (لوحة المندوب) · Logo
+lib/            supabase (الاتصال) · format (المبالغ والأرقام)
+sql/            01 السكيم · 02 الصلاحيات · 03 الدوال
+docs/           spec.md (المواصفات)
+```
+
+## قواعد ذهبية (من المواصفات)
+1. **الأسعار والأصناف من حساب الشركة فقط** — المندوب يسكان، النظام يحسب (الكتابة عبر دوال SQL فقط — المتصفح مش بيقدر يزوّر سعرًا).
+2. كل إدخال للمندوب **بصور وأرقام كبيرة** — بدون اعتماد على القراءة.
+3. **المسودة ما تتحذفش أبدًا** — ترفع أول ما الشبكة ترجع.
+4. الفواتير المؤكدة **لا تُحذف** — إلغاء بسبب من الشركة فقط.

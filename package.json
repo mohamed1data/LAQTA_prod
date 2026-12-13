@@ -1,0 +1,24 @@
+{
+  "name": "laqta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "لقطة — نظام فواتير الموزعين",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test:sql": "node sql/run-tests.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.0",
+    "next": "14.2.35",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
+  }
+}
