@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { supabase, APP_NAME } from '../lib/supabase';
 import { money, num } from '../lib/format';
 import Logo from './Logo';
+import ReceiveFlow from './ReceiveFlow';
 
 const TABS = [
   ['home', '🏠', 'الرئيسية'],
@@ -12,22 +13,24 @@ const TABS = [
   ['collections', '💵', 'تحصيلاتي'],
 ];
 
-// لوحة المندوب — المرحلة0: نظرة عامة (من rep_home) + تبويبات جاهزة للمراحل الجاية
+// لوحة المندوب — المرحلة1: الاستلام بالكاميرا شغّال (ReceiveFlow)
 export default function RepShell({ rep, session }) {
   const [tab, setTab] = useState('home');
   const [home, setHome] = useState(null);
   const [err, setErr] = useState('');
+  const [flow, setFlow] = useState(null); // 'receive' | null
 
-  useEffect(() => {
-    let live = true;
+  const loadHome = useCallback(() => {
     supabase.rpc('rep_home').then(({ data, error }) => {
-      if (!live) return;
       if (error) return setErr(error.message);
       if (data && data.error) return setErr('حسابك مش مربوط بمندوب نشط.');
       setHome(data);
     });
-    return () => { live = false; };
-  }, [rep.id]);
+  }, []);
+
+  useEffect(() => {
+    loadHome();
+  }, [loadHome]);
 
   async function signOut() { await supabase.auth.signOut(); }
 
@@ -64,7 +67,10 @@ export default function RepShell({ rep, session }) {
             </div>
 
             <div className="row gap">
-              <button className="btn primary big grow" disabled title="المرحلة1">
+              <button
+                className="btn primary big grow"
+                onClick={() => setFlow('receive')}
+              >
                 📦 استلام بضاعة
               </button>
               <button className="btn accent big grow" disabled title="المرحلة2">
@@ -89,10 +95,6 @@ export default function RepShell({ rep, session }) {
                 </div>
               )}
             </div>
-
-            <div className="banner info">
-              🔨 المرحلة0 (الأساس) جاهزة — أزرار الاستلام والبيع بتنفع في المرحلتين1و2.
-            </div>
           </>
         )}
 
@@ -113,6 +115,16 @@ export default function RepShell({ rep, session }) {
           </button>
         ))}
       </nav>
+
+      {flow === 'receive' && (
+        <ReceiveFlow
+          session={session}
+          onClose={() => {
+            setFlow(null);
+            loadHome(); // المربعات والكاش تتحدّث فورًا بعد الاستلام
+          }}
+        />
+      )}
     </div>
   );
 }

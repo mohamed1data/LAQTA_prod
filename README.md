@@ -8,7 +8,7 @@
 | المرحلة | المحتوى | الحالة |
 |---|---|---|
 | **0** | السكيم + الصلاحيات + الدخول + هيكل الأدوار | ✅ جاهزة |
-| 1 | فلو المندوب: استلام (كاميرا→AI→تأكيد) + المربعات | ⬜ |
+| **1** | فلو المندوب: استلام (كاميرا→AI→تأكيد) + المربعات | ✅ جاهزة |
 | 2 | فلو البيع (5 خطوات) + الفاتورة + كل طرق الطباعة | ⬜ |
 | 3 | حساب الشركة: أصناف + مندوبين + فواتير | ⬜ |
 | 4 | التحصيل + المرتجع + تسليم نقدية | ⬜ |
@@ -54,19 +54,10 @@ on conflict do nothing;
 select * from settings;
 ```
 
-### 4) بيانات تجريبية (اختياري — لتجربة الشاشة)
-```sql
--- مندوب: أنشئ له حساب Auth أولًا (Auto Confirm) ثم:
-insert into reps (tenant_id, name, email, auth_user_id)
-select 'TENANT-ID-HERE', 'مندوب تجريبي', 'rep@test.com', id
-from auth.users where lower(email) = 'rep@test.com';
-
--- أصناف (الاسم = الصنف بوحدته):
-insert into products (tenant_id, name, unit, price) values
-  ('TENANT-ID-HERE', 'كرتونة شيبسي', 'كرتونة', 120),
-  ('TENANT-ID-HERE', 'علبة لبان', 'علبة', 15),
-  ('TENANT-ID-HERE', 'كرتونة كراتيه', 'كرتونة', 90);
-```
+### 4) بيانات تجربة (شغّل `sql/05_demo_seed.sql`)
+1. من **Auth → Add user**: إيميل `rep@test.com` + أي كلمة سر → علّم ✅ **Auto Confirm**.
+2. شغّل `sql/05_demo_seed.sql` في SQL Editor — بيبني: شركة تجريبية + مندوب +4 أصناف (وآمن للتكرار).
+3. سجّل دخول على التطبيق بـ`rep@test.com` وجرّب **«📦 استلام بضاعة»**.
 
 ### 5) متغيّرات البيئة
 انسخ `.env.example` إلى `.env.local` واملأ:
@@ -75,6 +66,9 @@ insert into products (tenant_id, name, unit, price) values
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | نفس الصفحة (الـ `sb_publishable_...`) |
 | `SUPABASE_SECRET_KEY` | نفس الصفحة (الـ `sb_secret_...`) — **Secret، بدون `NEXT_PUBLIC_`** |
+| `GEMINI_API_KEY` | مجاني من [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — قراءة الفاتورة بالـAI (من غيره: إدخال يدوي) |
+
+> وضع احتياطي دائمًا: بدون `GEMINI_API_KEY` فلو الاستلام شغّال بس بالإدخال اليدوي (زرار «إدخال يدوي»).
 
 ### 6) التشغيل محليًا
 ```bash
@@ -95,10 +89,10 @@ npm run test:sql   # اختبار السكيم + الصلاحيات + الدوا
 
 ## هيكل الملفات
 ```
-app/            صفحات Next.js (page = بوابة الدخول، api/rep-account = حسابات المناديب)
-components/     Login · App (موجّه الأدوار) · RepShell (لوحة المندوب) · Logo
+app/            صفحات Next.js (page = بوابة الدخول، api/rep-account = حسابات المناديب، api/scan-invoice = قراءة الفاتورة)
+components/     Login · App (موجّه الأدوار) · RepShell (لوحة المندوب) · ReceiveFlow (استلام) · Logo
 lib/            supabase (الاتصال) · format (المبالغ والأرقام)
-sql/            01 السكيم · 02 الصلاحيات · 03 الدوال
+sql/            01 السكيم · 02 الصلاحيات · 03 الدوال · 04 دوال التأكيد · 05 بيانات التجربة
 docs/           spec.md (المواصفات)
 ```
 

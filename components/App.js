@@ -30,7 +30,7 @@ export default function App({ session }) {
           <h2>مش قادر أكمّل</h2>
           <p className="muted">{err}</p>
           {!CONFIGURED && <p className="muted">تأكد من متغيّرات البيئة ثم اعمل Redeploy.</p>}
-          <p className="muted">لو السكيم لسه ما اتشغّلش: شغّل ملفات <code>sql/01 → 02 → 03</code> في Supabase.</p>
+          <p className="muted">لو السكيم لسه ما اتشغّلش: شغّل ملفات <code>sql/01 → 02 → 03 → 04</code> في Supabase.</p>
           <button className="btn" onClick={signOut}>تسجيل خروج</button>
         </div>
       </div>
