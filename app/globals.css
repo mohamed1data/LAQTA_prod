@@ -2,22 +2,23 @@
    لقطة — نظام تصميم بسيط: موبايل أولًا، أزرار كبيرة، RTL
    ========================================================== */
 :root {
-  --pri: #0e7a50;
-  --pri-d: #0a5c3c;
-  --pri-l: #e6f4ee;
-  --bg: #f2f5f3;
+  /* هوية لقطة — مستخرجة من اللوجو: كحلي + برتقالي */
+  --pri: #1e3156;
+  --pri-d: #142442;
+  --pri-l: #e9edf6;
+  --bg: #f2f4f7;
   --card: #ffffff;
-  --line: #e2e8e5;
-  --ink: #14231c;
-  --muted: #5e6b65;
+  --line: #e3e7ee;
+  --ink: #16233a;
+  --muted: #5c6675;
   --warn: #b45309;
   --warn-bg: #fef3e2;
   --danger: #c0392b;
   --danger-bg: #fdecea;
-  --accent: #c2621c;
-  --accent-bg: #fdeee0;
+  --accent: #e8641a;
+  --accent-bg: #fdeadd;
   --r: 14px;
-  --shadow: 0 1px 3px rgba(20, 35, 28, 0.08), 0 6px 20px rgba(20, 35, 28, 0.06);
+  --shadow: 0 1px 3px rgba(22, 35, 58, 0.08), 0 6px 20px rgba(22, 35, 58, 0.06);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -134,7 +135,7 @@ input:focus, select:focus, textarea:focus {
 }
 .banner.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #f3d9ae; }
 .banner.danger { background: var(--danger-bg); color: var(--danger); border: 1px solid #f5c6c0; }
-.banner.info { background: var(--pri-l); color: var(--pri-d); border: 1px solid #cde9dd; }
+.banner.info { background: var(--pri-l); color: var(--pri-d); border: 1px solid #c9d3e8; }
 
 /* ---------- الهيكل (تطبيق) ---------- */
 .shell {
@@ -190,7 +191,7 @@ input:focus, select:focus, textarea:focus {
 }
 .tile {
   background: var(--pri-l);
-  border: 1.5px solid #cde9dd;
+  border: 1.5px solid #c9d3e8;
   border-radius: 14px;
   padding: 12px 8px;
   text-align: center;

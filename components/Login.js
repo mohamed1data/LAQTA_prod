@@ -30,7 +30,7 @@ export default function Login() {
   return (
     <div className="center">
       <form className="card login" onSubmit={submit}>
-        <Logo size={72} />
+        <Logo full size={170} />
         <h1>{APP_NAME}</h1>
         <p className="muted sub">نظام فواتير الموزعين</p>
 
