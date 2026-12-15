@@ -5,6 +5,7 @@ import { supabase, APP_NAME } from '../lib/supabase';
 import { money, num } from '../lib/format';
 import Logo from './Logo';
 import ReceiveFlow from './ReceiveFlow';
+import SaleWizard from './SaleWizard';
 
 const TABS = [
   ['home', '🏠', 'الرئيسية'],
@@ -14,7 +15,7 @@ const TABS = [
 ];
 
 // لوحة المندوب — المرحلة1: الاستلام بالكاميرا شغّال (ReceiveFlow)
-export default function RepShell({ rep, session }) {
+export default function RepShell({ rep, ctx, session }) {
   const [tab, setTab] = useState('home');
   const [home, setHome] = useState(null);
   const [err, setErr] = useState('');
@@ -73,7 +74,10 @@ export default function RepShell({ rep, session }) {
               >
                 📦 استلام بضاعة
               </button>
-              <button className="btn accent big grow" disabled title="المرحلة2">
+              <button
+                className="btn accent big grow"
+                onClick={() => setFlow('sale')}
+              >
                 💰 بيع بضاعة
               </button>
             </div>
@@ -122,6 +126,18 @@ export default function RepShell({ rep, session }) {
           onClose={() => {
             setFlow(null);
             loadHome(); // المربعات والكاش تتحدّث فورًا بعد الاستلام
+          }}
+        />
+      )}
+
+      {flow === 'sale' && (
+        <SaleWizard
+          rep={rep}
+          tenantName={ctx?.tenant_name}
+          footerPhone={ctx?.invoice_footer_phone}
+          onClose={() => {
+            setFlow(null);
+            loadHome(); // بعنا → العهدة والكاش يتحدّثوا فورًا
           }}
         />
       )}

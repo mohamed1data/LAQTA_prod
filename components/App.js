@@ -39,7 +39,7 @@ export default function App({ session }) {
 
   if (ctx === undefined) return <div className="center muted">جاري التحميل…</div>;
 
-  if (ctx.kind === 'rep') return <RepShell rep={ctx.rep} session={session} />;
+  if (ctx.kind === 'rep') return <RepShell rep={ctx.rep} ctx={ctx} session={session} />;
 
   const info = {
     founder: { title: 'لوحة المؤسس', desc: 'إنشاء الشركات والاشتراكات والإيقاف — في المرحلة5.' },

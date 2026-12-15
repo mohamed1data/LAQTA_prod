@@ -67,6 +67,8 @@ console.log('== 03_rpcs ==');
 await step('03_rpcs.sql', () => db.exec(SQL('03_rpcs.sql')));
 console.log('== 04_confirm_rpcs ==');
 await step('04_confirm_rpcs.sql', () => db.exec(SQL('04_confirm_rpcs.sql')));
+console.log('== 06_sale_rpc ==');
+await step('06_sale_rpc.sql', () => db.exec(SQL('06_sale_rpc.sql')));
 
 if (failed) { console.log('\nفشل في الإنشاء — راجع الأخطاء فوق.'); process.exit(1); }
 
@@ -268,6 +270,67 @@ await step('سياسة الصور: مسار صحيح (tenant/rep/ملف) + مر�
     throw new Error('مسار غلط اتسجّل!');
   } catch (e) {
     if (!/row-level security policy/.test(e.message)) throw e;
+  } finally {
+    await db.query(`reset role`);
+    await asPostgres();
+  }
+});
+
+await step('my_app_context للمندوب يرجع اسم الشركة', async () => {
+  await asUser(ruId);
+  const r = await db.query(`select my_app_context() as c`);
+  const c = r.rows[0].c;
+  if (c.tenant_name !== 'شركة تجريبية') throw new Error('tenant_name = ' + c.tenant_name);
+});
+
+await step('create_sale: أسعار الكتالوج + عهدة تنقص + رصيد العميل يزيد', async () => {
+  await asUser(ruId);
+  const prod = await db.query(`select id, price from products where tenant_id=$1 and name='كرتونة شيبسي'`, [tenantId]);
+  const pid = prod.rows[0].id;
+  const price = Number(prod.rows[0].price);
+  const cc = await db.query(`select create_client('محل البيع الجديد') as id`);
+  const cid = cc.rows[0].id;
+  // سعر مزوّر99999 في الطلب — لازم يتجاهل ويُخزَّن سعر الكتالوج
+  const items = JSON.stringify([{ product_id: pid, quantity: 2, unit_price: 99999 }]);
+  const r = await db.query(`select create_sale($1, $2::jsonb, $3, $4, $5, $6) as res`,
+    [cid, items, 100, 30.5, 31.5, 'ملاحظة اختبار']);
+  const res = r.rows[0].res;
+  if (Number(res.total) !== 2 * price) throw new Error('total = ' + res.total + ' والمتوقع ' + 2 * price);
+  if (Number(res.paid) !== 100) throw new Error('paid = ' + res.paid);
+  if (Number(res.remaining) !== 2 * price - 100) throw new Error('remaining = ' + res.remaining);
+  if (!res.invoice_no) throw new Error('مفيش invoice_no');
+
+  await db.query(`reset role`);
+  await asPostgres();
+  const rows = await db.query(`select unit_price::int as p from invoice_items where invoice_id=$1`, [res.invoice_id]);
+  if (Number(rows.rows[0].p) !== price) throw new Error('unit_price = ' + rows.rows[0].p + ' (المزوّر دخل!)');
+  // العهدة: استلام5 (اختبار confirm_receive) + استلام1 (اختبار السعر المزوّر) −2 المباعة =4
+  const st = await db.query(`select on_hand::int as q from rep_stock where rep_id=$1 and product_id=$2`, [repId, pid]);
+  if (Number(st.rows[0].q) !== 4) {
+    const br = await db.query(`
+      select
+        (select coalesce(sum(i.quantity),0) from stock_doc_items i join stock_docs d on d.id=i.doc_id
+          where d.kind='receive' and d.status='confirmed' and i.product_id=$2 and d.rep_id=$1) as recv,
+        (select coalesce(sum(i.quantity),0) from invoice_items i join invoices v on v.id=i.invoice_id
+          where v.kind='sale' and v.status='confirmed' and i.product_id=$2 and v.rep_id=$1) as sold`,
+      [repId, pid]);
+    throw new Error(`on_hand = ${st.rows[0].q} (recv=${br.rows[0].recv} sold=${br.rows[0].sold}) والمتوقع4`);
+  }
+  const bal = await db.query(`select balance from client_balances where client_id=$1`, [cid]);
+  if (Number(bal.rows[0].balance) !== 2 * price - 100) throw new Error('balance = ' + bal.rows[0].balance);
+  await asUser(ruId);
+});
+
+await step('create_sale يرفض: مدفوع > إجمالي', async () => {
+  await asUser(ruId);
+  const cc = await db.query(`select create_client('محل مرفوض') as id`);
+  const prod = await db.query(`select id from products where tenant_id=$1 limit 1`, [tenantId]);
+  try {
+    await db.query(`select create_sale($1, $2::jsonb, $3)`,
+      [cc.rows[0].id, JSON.stringify([{ product_id: prod.rows[0].id, quantity: 1 }]), 999999]);
+    throw new Error('كان لازم يُرفض');
+  } catch (e) {
+    if (!/paid exceeds total/.test(e.message)) throw e;
   } finally {
     await db.query(`reset role`);
     await asPostgres();
