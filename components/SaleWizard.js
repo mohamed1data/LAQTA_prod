@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { money, num, dateTime } from '../lib/format';
 import InvoiceDoc from './InvoiceDoc';
+import { renderInvoiceImage } from '../lib/invoiceImage';
 
 export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDone }) {
   const [step, setStep] = useState('loc'); // loc | client | items | pay | review | done
@@ -172,35 +173,20 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
 
   async function shareImage() {
     try {
-      const node = document.getElementById('print-root');
-      if (!node) return;
-      const rect = node.getBoundingClientRect();
-      const w = Math.max(1, Math.ceil(rect.width));
-      const h = Math.max(1, Math.ceil(rect.height));
-      const clone = node.cloneNode(true);
-      clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-      const html = new XMLSerializer().serializeToString(clone);
-      const svg =
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
-        `<foreignObject width="100%" height="100%">${html}</foreignObject></svg>`;
-      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-      const img = new Image();
-      await new Promise((res, rej) => {
-        img.onload = res;
-        img.onerror = () => rej(new Error('img'));
-        img.src = url;
+      // رسم يدوي على Canvas — بدون قصّ وباتجاه RTL ثابت (lib/invoiceImage)
+      const blob = await renderInvoiceImage({
+        invoice: result || {},
+        items: cart.map((x) => ({
+          name: x.name,
+          quantity: x.quantity,
+          unit_price: priceOf(x.product_id),
+        })),
+        client,
+        repName: rep?.name,
+        tenantName,
+        footerPhone,
+        loc,
       });
-      const scale = 2;
-      const c = document.createElement('canvas');
-      c.width = w * scale;
-      c.height = h * scale;
-      const ctx = c.getContext('2d');
-      ctx.scale(scale, scale);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0);
-      const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-      if (!blob) throw new Error('blob');
       const file = new File([blob], `facture-${result?.invoice_no || 'sale'}.png`, {
         type: 'image/png',
       });
@@ -213,7 +199,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
       a.download = file.name;
       a.click();
     } catch {
-      setErr('مقدرتش أعمل صورة الفاتورة على الجهاز ده — جرّب «طباعة» ثم حفظ كـPDF.');
+      setErr('مقدرتش أعمل صورة الفاتورة — جرّب «طباعة» ثم حفظ كـPDF.');
     }
   }
 

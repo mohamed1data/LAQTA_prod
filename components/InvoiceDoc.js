@@ -24,6 +24,7 @@ export default function InvoiceDoc({ invoice, items, client, repName, tenantName
         padding: '14px 14px 10px',
         fontFamily: FONT,
         color: '#16233a',
+        direction: 'rtl',
         width: '100%',
         maxWidth: 420,
         margin: '0 auto',

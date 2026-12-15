@@ -428,20 +428,45 @@ input:focus, select:focus, textarea:focus {
 .inv-table th, .inv-table td { border: 1px solid #d7dce6; }
 
 /* ---------- طباعة الفواتير: حرارية58mm / A4 ---------- */
+@page { margin: 6mm; }
 @media print {
+  /* إخفاء كل ما حول الفاتورة (يزيل الارتفاعات الفاضية = صفحات زايدة) */
+  .topbar, .bottomnav, .content, .rf-top, .rf-foot, .inv-actions {
+    display: none !important;
+  }
+  /* تفريغ الجدود عندها عشان الفاتورة تتحدد على «الورقة» مش على شاشة التطبيق */
+  .rf, .rf-body {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #fff !important;
+    display: block !important;
+  }
   body * { visibility: hidden !important; }
   .print-root, .print-root * { visibility: visible !important; }
   .print-root {
     position: absolute;
     left: 0;
+    right: 0;
     top: 0;
+    background: #fff !important;
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
   }
-  body[data-print="thermal"] .print-root { width: 58mm; max-width: 58mm; padding: 2mm; font-size: 11px; }
-  body[data-print="thermal"] .print-root table { font-size: 10.5px; }
-  body[data-print="a4"] .print-root { width: 180mm; max-width: 180mm; padding: 10mm; }
-  .rf-foot, .rf-top, .inv-actions { display: none !important; }
+  body[data-print="thermal"] .print-root {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    padding: 2mm !important;
+    font-size: 11px !important;
+  }
+  body[data-print="thermal"] .print-root table { font-size: 10.5px !important; }
+  body[data-print="a4"] .print-root {
+    width: 180mm !important;
+    max-width: 180mm !important;
+    padding: 10mm !important;
+  }
 }
