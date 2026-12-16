@@ -102,11 +102,18 @@ export default function FounderShell({ session, ctx }) {
     setBusy(true);
     setErr('');
     try {
+      // توكن طازج (لو الخدمة خلصت بيتحدّث لوحده)
+      const { data: sd } = await supabase.auth.getSession();
+      const token = sd?.session?.access_token;
+      if (!token) {
+        setBusy(false);
+        return setErr('انتهت الجلسة — اخرج وادخل تاني.');
+      }
       const res = await fetch('/api/founder-actions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           action: 'create_company',
@@ -120,7 +127,15 @@ export default function FounderShell({ session, ctx }) {
       });
       const data = await res.json();
       setBusy(false);
-      if (!res.ok || data.error) return setErr(data.error || 'فشل الإنشاء');
+      if (!res.ok || data.error) {
+        const friendly = {
+          missing_token: 'انتهت الجلسة — اخرج وادخل تاني.',
+          invalid_token: 'انتهت الجلسة — اخرج وادخل تاني.',
+          no_profile: 'الحساب ده مش مسجّل في النظام.',
+          forbidden: 'غير مصرح — لازم تكون مؤسس.',
+        };
+        return setErr(friendly[data.error] || data.error || 'فشل الإنشاء');
+      }
       setShowCreate(false);
       setMsg(`تم إنشاء «${data.name}» ✅ — دخول المدير: ${data.manager_email}`);
       loadHome();

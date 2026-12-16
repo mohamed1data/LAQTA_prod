@@ -15,19 +15,33 @@ export async function POST(req) {
 
   const admin = createClient(url, secret, { auth: { autoRefreshToken: false, persistSession: false } });
 
-  // 1) مين اللي بيتصل؟ لازم يكون مؤسس
+  // 1) مين اللي بيتصل؟ — التحقق بنفس آليات التطبيق (PostgREST + RLS)
+  //    مش /auth/user: دي بترفض مع مفتاح السيرفر وبسببها كان بيرجع401.
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  if (!token) return json({ error: 'غير مصرح' }, 401);
-  const { data: u, error: uerr } = await admin.auth.getUser(token);
-  if (uerr || !u || !u.user) return json({ error: 'غير مصرح' }, 401);
+  if (!token) return json({ error: 'missing_token' }, 401);
 
-  const { data: prof, error: perr } = await admin
+  const publishable = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!publishable) return json({ error: 'publishable key ناقص في Vercel' }, 500);
+
+  // الـ uid من التوكن (فلترة فقط — التوكن نفسه بيتحقق منه PostgREST بالتوقيع)
+  let uid = null;
+  try {
+    uid = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).sub || null;
+  } catch { /* مش مهم — الفحص تحت */ }
+  if (!uid) return json({ error: 'invalid_token' }, 401);
+
+  const userClient = createClient(url, publishable, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { data: prof, error: perr } = await userClient
     .from('profiles')
     .select('role')
-    .eq('auth_user_id', u.user.id)
+    .eq('auth_user_id', uid)
     .maybeSingle();
-  if (perr) return json({ error: perr.message }, 500);
-  if (!prof || prof.role !== 'founder') return json({ error: 'غير مصرح' }, 403);
+  if (perr) return json({ error: 'invalid_token', detail: perr.message }, 401);
+  if (!prof) return json({ error: 'no_profile' }, 401);
+  if (prof.role !== 'founder') return json({ error: 'forbidden' }, 403);
 
   // 2) البيانات
   let body;

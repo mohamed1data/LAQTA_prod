@@ -38,13 +38,18 @@ export default function ManagerShell({ session, ctx }) {
   const [invItems, setInvItems] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
 
-  const token = session.access_token;
-  const api = (body) =>
-    fetch('/api/rep-account', {
+  const api = async (body) => {
+    // توكن طازج قبل كل طلب (لو الخدمة خلصت بيتحدّث)
+    const { data: sd } = await supabase.auth.getSession();
+    const token = sd?.session?.access_token;
+    if (!token) return { ok: false, data: { error: 'انتهت الجلسة — اخرج وادخل تاني.' } };
+    const r = await fetch('/api/rep-account', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
-    }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+    });
+    return { ok: r.ok, data: await r.json().catch(() => ({})) };
+  };
 
   // ---------- التحميل ----------
   const loadHome = useCallback(() => {

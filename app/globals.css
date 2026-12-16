@@ -509,3 +509,34 @@ input:focus, select:focus, textarea:focus {
 /* ===== المرحلة5: حالات لوحة المؤسس ===== */
 .banner.success { background: #e6f4ea; color: #137333; border: 1px solid #b7e1c4; }
 .badge.ok { background: #e6f4ea; color: #137333; }
+
+/* ===== نوافذ الإدخال (مودال) — المرحلة5 إصلاح ===== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(20, 36, 66, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.modal {
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px;
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-shadow: 0 24px 60px rgba(10, 20, 40, 0.35);
+}
+.modal h2 { margin-top: 0; }
+.modal label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
