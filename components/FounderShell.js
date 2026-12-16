@@ -274,7 +274,7 @@ export default function FounderShell({ session, ctx }) {
                     <span className="muted" style={{ fontSize: 13 }}>
                       مناديب {num(t.reps)} · فواتير {num(t.invoices)}
                     </span>
-                    <span className="row-actions">
+                    <span className="row-actions founder-act">
                       <button className="btn tiny" disabled={busy} onClick={() => setRenewFor(t)}>
                         🔄 تجديد
                       </button>
