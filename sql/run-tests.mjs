@@ -71,6 +71,8 @@ console.log('== 06_sale_rpc ==');
 await step('06_sale_rpc.sql', () => db.exec(SQL('06_sale_rpc.sql')));
 console.log('== 07_manager ==');
 await step('07_manager.sql', () => db.exec(SQL('07_manager.sql')));
+console.log('== 08_collections ==');
+await step('08_collections.sql', () => db.exec(SQL('08_collections.sql')));
 
 if (failed) { console.log('\nفشل في الإنشاء — راجع الأخطاء فوق.'); process.exit(1); }
 
@@ -361,6 +363,72 @@ await step('manager_home للمندوب → غير مصرح', async () => {
   await asUser(ruId);
   const r = await db.query(`select manager_home() as h`);
   if (r.rows[0].h.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].h));
+});
+
+await step('create_collection: تحصيل يقلّص رصيد العميل', async () => {
+  await asUser(ruId);
+  const cc = await db.query(`select create_client('محل التحصيل') as id`);
+  const cid = cc.rows[0].id;
+  // بيع له:5 علبة لبان ×15 =75 بلا دفع → رصيد75
+  const prod = await db.query(`select id from products where name='علبة لبان' and tenant_id=$1`, [tenantId]);
+  await db.query(`select create_sale($1, $2::jsonb, 0) as res`,
+    [cid, JSON.stringify([{ product_id: prod.rows[0].id, quantity: 5 }])]);
+  // تحصيل30
+  const col = await db.query(`select create_collection($1, $2, $3) as res`, [cid, 30, 'قسط']);
+  const res = col.rows[0].res;
+  if (Number(res.amount) !== 30) throw new Error('amount = ' + res.amount);
+  if (!res.invoice_no) throw new Error('مفيش invoice_no');
+
+  await db.query(`reset role`);
+  await asPostgres();
+  const bal = await db.query(`select balance from client_balances where client_id=$1`, [cid]);
+  if (Number(bal.rows[0].balance) !== 45) throw new Error('balance = ' + bal.rows[0].balance + ' والمتوقع45');
+  await asUser(ruId);
+  // المندوب يحتفظ بالمعرّف للاختبار اللي بعده
+  globalThis.__testClient = cid;
+});
+
+await step('create_return: مرتجع يزيد العهدة ويقلّص الرصيد', async () => {
+  await asUser(ruId);
+  const cid = globalThis.__testClient;
+  const prod = await db.query(`select id, price from products where name='كرتونة شيبسي' and tenant_id=$1`, [tenantId]);
+  const price = Number(prod.rows[0].price);
+  const r = await db.query(`select create_return($1, $2::jsonb) as res`,
+    [cid, JSON.stringify([{ product_id: prod.rows[0].id, quantity: 2 }])]);
+  const res = r.rows[0].res;
+  if (Number(res.total) !== 2 * price) throw new Error('total = ' + res.total);
+
+  await db.query(`reset role`);
+  await asPostgres();
+  // العهدة:4 (بعد بيع2 من6) + مرتجع2 =6
+  const st = await db.query(`select on_hand::int as q from rep_stock where rep_id=$1 and product_id=$2`, [repId, prod.rows[0].id]);
+  if (Number(st.rows[0].q) !== 6) throw new Error('on_hand = ' + st.rows[0].q + ' والمتوقع6');
+  // الرصيد:45 − (2×120) =−195 (رصيد سالب = له رصيد عند المحل — مسموح)
+  const bal = await db.query(`select balance from client_balances where client_id=$1`, [cid]);
+  if (Number(bal.rows[0].balance) !== 45 - 2 * price) throw new Error('balance = ' + bal.rows[0].balance);
+  await asUser(ruId);
+});
+
+await step('handover_cash + rep_home: خزينة (محصّل − مسلَّم)', async () => {
+  await asUser(ruId);
+  await db.query(`select handover_cash($1, $2)`, [50, 'تسليم للصندوق']);
+  const h = (await db.query(`select rep_home() as h`)).rows[0].h;
+  // محصّل: مدفوع مبيعات (50+100) + تحصيلات (40+30) =220
+  if (Number(h.collected_today) !== 220) throw new Error('collected = ' + h.collected_today);
+  if (Number(h.handed_today) !== 50) throw new Error('handed = ' + h.handed_today);
+  if (Number(h.cash_left) !== 170) throw new Error('cash_left = ' + h.cash_left);
+
+  // المندوب ما يقدرش يسلّم مباشرة (الكتابة عبر RPC فقط)
+  await db.query(`set role authenticated`);
+  try {
+    await db.query(`insert into cash_handovers (tenant_id, rep_id, amount) values ($1, $2, 999)`, [tenantId, repId]);
+    throw new Error('الإدراج المباشر نجح! لازم يُمنع');
+  } catch (e) {
+    if (!/row-level security policy/.test(e.message)) throw e;
+  } finally {
+    await db.query(`reset role`);
+    await asPostgres();
+  }
 });
 
 console.log(failed ? '\n⚠️ في اختبارات فشلت — راجعها فوق.' : '\n🎉 كل الاختبارات نجحت — السكيم والصلاحيات والدوال شغالة.');

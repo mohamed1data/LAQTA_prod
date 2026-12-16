@@ -204,7 +204,7 @@ export default function ManagerShell({ session, ctx }) {
     setOpenInv(inv);
     setInvItems(null);
     setCancelReason('');
-    if (inv.kind === 'sale') {
+    if (inv.kind !== 'collection') {
       const { data } = await supabase
         .from('invoice_items')
         .select('quantity, unit_price, product_text, products(name)')
@@ -246,6 +246,7 @@ export default function ManagerShell({ session, ctx }) {
   async function shareInvoiceImage() {
     try {
       const blob = await renderInvoiceImage({
+        kind: openInv.kind,
         invoice: {
           invoice_no: openInv.invoice_no,
           total: openInv.total,
@@ -553,9 +554,12 @@ export default function ManagerShell({ session, ctx }) {
               </div>
             )}
 
-            {openInv.kind === 'sale' && invItems === null && <div className="muted">جاري التحميل…</div>}
-            {openInv.kind === 'sale' && invItems && (
+            {openInv.kind !== 'collection' && invItems === null && (
+              <div className="muted">جاري التحميل…</div>
+            )}
+            {(invItems !== null || openInv.kind === 'collection') && (
               <InvoiceDoc
+                kind={openInv.kind}
                 invoice={{
                   invoice_no: openInv.invoice_no,
                   total: openInv.total,
@@ -563,25 +567,13 @@ export default function ManagerShell({ session, ctx }) {
                   remaining: Number(openInv.total) - Number(openInv.paid),
                   created_at: openInv.created_at,
                 }}
-                items={invItems}
+                items={openInv.kind === 'collection' ? [] : invItems || []}
                 client={{ name: openInv.client?.name }}
                 repName={openInv.rep?.name}
                 tenantName={ctx.tenant_name}
                 footerPhone={footerPhone}
                 loc={null}
               />
-            )}
-
-            {openInv.kind !== 'sale' && (
-              <div className="card">
-                <div className="sum-row"><span>النوع</span><b>{KIND[openInv.kind]?.[0]}</b></div>
-                <div className="sum-row"><span>المحل</span><b>{openInv.client?.name || '—'}</b></div>
-                <div className="sum-row"><span>المندوب</span><b>{openInv.rep?.name || '—'}</b></div>
-                <div className="sum-row"><span>المبلغ</span><b>{money(openInv.kind === 'collection' ? openInv.paid : openInv.total)}</b></div>
-                <div className="sum-row" style={{ border: 'none' }}>
-                  <span>التاريخ</span><b>{dateTime(openInv.created_at)}</b>
-                </div>
-              </div>
             )}
 
             {openInv.status !== 'cancelled' && (
