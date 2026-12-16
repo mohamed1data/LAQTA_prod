@@ -58,19 +58,44 @@ export async function POST(req) {
   if (!EMAIL_RE.test(manager_email)) return json({ error: 'إيميل المدير غير صالح' }, 400);
   if (manager_password.length < 6) return json({ error: 'كلمة سر المدير6 أحرف على الأقل' }, 400);
 
-  // 3) إنشاء حساب المدير في Auth
+  // 3) حساب المدير: ننشئه — أو لو الإيميل متسجل بالفعل (أضفته يدويًا)
+  //    نربط الحساب الموجود بالشركة الجديدة بدل ما نفشل.
+  let managerUid = null;
+  let existingProfile = null;
+  let weCreatedUser = false;
+
   const { data: created, error: cerr } = await admin.auth.admin.createUser({
     email: manager_email,
     password: manager_password,
     email_confirm: true,
   });
-  if (cerr) {
-    const msg = /already (registered|exists)/i.test(cerr.message)
-      ? 'الإيميل ده مسجّل بالفعل'
-      : cerr.message;
-    return json({ error: msg }, 400);
+  if (!cerr) {
+    managerUid = created.user.id;
+    weCreatedUser = true;
+  } else if (/already (been )?registered|already exists/i.test(cerr.message || '')) {
+    const { data: existing, error: eerr } = await admin.auth.admin.getUserByEmail(manager_email);
+    if (eerr || !existing || !existing.user) {
+      return json({ error: 'الإيميل ده مسجّل — جرب إيميل تاني.' }, 400);
+    }
+    managerUid = existing.user.id;
+    const { data: op } = await admin
+      .from('profiles')
+      .select('role, tenant_id')
+      .eq('auth_user_id', managerUid)
+      .maybeSingle();
+    if (op) {
+      if (op.role === 'founder') {
+        return json({ error: 'الإيميل ده حساب المؤسس — اختار إيميل تاني للمدير.' }, 400);
+      }
+      if (op.tenant_id) {
+        return json({ error: 'الإيميل ده مدير لشركة موجودة بالفعل — كل شركة ليها إيميل مدير لوحدها.' }, 400);
+      }
+      existingProfile = op; // بروفايل من غير شركة → هنربطه بالجديدة
+    }
+    // مفيش بروفايل → هنعمله تحت للحساب الموجود
+  } else {
+    return json({ error: cerr.message }, 400);
   }
-  const managerUid = created.user.id;
 
   // 4) الشركة + بروفايل المدير (لو التاني فشل — نرجّع الأول)
   const { data: tenant, error: terr } = await admin
@@ -85,20 +110,23 @@ export async function POST(req) {
     .select('id, name, subscription_ends_at')
     .single();
   if (terr) {
-    await admin.auth.admin.deleteUser(managerUid).catch(() => {});
+    if (weCreatedUser) await admin.auth.admin.deleteUser(managerUid).catch(() => {});
     return json({ error: terr.message }, 500);
   }
 
-  const { error: prerr } = await admin.from('profiles').insert({
+  const profRow = {
     auth_user_id: managerUid,
     role: 'manager',
     tenant_id: tenant.id,
     email: manager_email,
     full_name: `مدير ${name}`,
-  });
+  };
+  const prerr = existingProfile
+    ? (await admin.from('profiles').update(profRow).eq('auth_user_id', managerUid)).error
+    : (await admin.from('profiles').insert(profRow)).error;
   if (prerr) {
     await admin.from('tenants').delete().eq('id', tenant.id).catch(() => {});
-    await admin.auth.admin.deleteUser(managerUid).catch(() => {});
+    if (weCreatedUser) await admin.auth.admin.deleteUser(managerUid).catch(() => {});
     return json({ error: prerr.message }, 500);
   }
 
