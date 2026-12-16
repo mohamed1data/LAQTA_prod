@@ -1,0 +1,344 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { supabase, APP_NAME } from '../lib/supabase';
+import { money, num, dateTime } from '../lib/format';
+import Logo from './Logo';
+
+const TABS = [
+  ['companies', '🏢', 'الشركات'],
+  ['renewals', '🔄', 'التجديدات'],
+];
+
+const STATES = {
+  active:    ['نشط', 'ok'],
+  expiring:  ['قريب الانتهاء', 'warn'],
+  ended:     ['الاشتراك منتهي', 'danger'],
+  suspended: ['موقوف', 'danger'],
+};
+
+function randPass() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  return Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+}
+
+const dayStr = (offset = 0) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+
+// لوحة المؤسس — المرحلة5: شركات + اشتراكات + إيقاف (بدون مبيعات — spec §3.1)
+export default function FounderShell({ session, ctx }) {
+  const [tab, setTab] = useState('companies');
+  const [home, setHome] = useState(null);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [renewFor, setRenewFor] = useState(null);
+  const [renewals, setRenewals] = useState(undefined);
+
+  const loadHome = useCallback(() => {
+    supabase.rpc('founder_home').then(({ data, error }) => {
+      if (error) return setErr(error.message);
+      if (data && data.error) return setErr('الحساب ده مش مؤسس.');
+      setHome(data);
+    });
+  }, []);
+
+  useEffect(() => {
+    loadHome();
+  }, [loadHome]);
+
+  useEffect(() => {
+    if (tab !== 'renewals') return;
+    supabase
+      .from('subscription_renewals')
+      .select('id, tenant_id, until_date, amount, note, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100)
+      .then(({ data, error }) => setRenewals(error ? [] : data || []));
+  }, [tab]);
+
+  const k = (home && home.kpis) || {};
+  const companies = (home && home.companies) || [];
+  const nameOf = (id) => (companies.find((c) => c.id === id) || {}).name || '—';
+
+  async function setStatus(t, status) {
+    setErr('');
+    setMsg('');
+    if (status === 'suspended' && !window.confirm(`إيقاف «${t.name}»؟ المدير والمناديب مش هيقدروا يفتحوا لحد ما تفعّلها.`)) return;
+    setBusy(true);
+    const { data, error } = await supabase.rpc('set_tenant_status', { p_tenant_id: t.id, p_status: status });
+    setBusy(false);
+    if (error) return setErr(error.message);
+    if (data && data.error) return setErr('مفيش صلاحية.');
+    setMsg(status === 'suspended' ? `تم إيقاف «${t.name}».` : `تم تفعيل «${t.name}».`);
+    loadHome();
+  }
+
+  async function renew(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    setBusy(true);
+    setErr('');
+    const { data, error } = await supabase.rpc('renew_subscription', {
+      p_tenant_id: renewFor.id,
+      p_until: f.get('until'),
+      p_amount: f.get('amount') ? Number(f.get('amount')) : null,
+      p_note: f.get('note') || null,
+    });
+    setBusy(false);
+    if (error) return setErr(error.message);
+    if (data && data.error) {
+      return setErr(data.error === 'bad_date' ? 'التاريخ لازم يكون من النهارده أو بعدها.' : 'مفيش صلاحية.');
+    }
+    setMsg(`تم تجديد «${renewFor.name}» لحد ${data.until} (${data.days_left} يوم).`);
+    setRenewFor(null);
+    loadHome();
+    setTab('renewals');
+  }
+
+  async function createCompany(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    setBusy(true);
+    setErr('');
+    try {
+      const res = await fetch('/api/founder-actions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          action: 'create_company',
+          name: f.get('name'),
+          contact_name: f.get('contact_name'),
+          contact_phone: f.get('contact_phone'),
+          trial_days: Number(f.get('trial_days')) || 14,
+          manager_email: f.get('manager_email'),
+          manager_password: f.get('manager_password'),
+        }),
+      });
+      const data = await res.json();
+      setBusy(false);
+      if (!res.ok || data.error) return setErr(data.error || 'فشل الإنشاء');
+      setShowCreate(false);
+      setMsg(`تم إنشاء «${data.name}» ✅ — دخول المدير: ${data.manager_email}`);
+      loadHome();
+    } catch (e2) {
+      setBusy(false);
+      setErr('تعذّر الاتصال بالسيرفر.');
+    }
+  }
+
+  async function signOut() {
+    await supabase.auth.signOut();
+  }
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <Logo size={34} />
+          <b>{APP_NAME}</b>
+        </div>
+        <div className="who">
+          <span className="muted">👑 {ctx.full_name || 'المؤسس'}</span>
+          <button className="btn tiny" onClick={signOut}>خروج</button>
+        </div>
+      </header>
+
+      <main className="content">
+        {err && <div className="banner danger">{err}</div>}
+        {msg && <div className="banner success">{msg}</div>}
+
+        {tab === 'companies' && (
+          <>
+            <div className="kpis">
+              <div className="kpi">
+                <div className="l">شركات نشطة</div>
+                <div className="v">{k.active ?? '…'}</div>
+              </div>
+              <div className="kpi">
+                <div className="l">موقوفة</div>
+                <div className="v">{k.suspended ?? '…'}</div>
+              </div>
+              <div className="kpi">
+                <div className="l">قريب الانتهاء (7 أيام)</div>
+                <div className="v">{k.expiring_soon ?? '…'}</div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <h2 style={{ margin: 0 }}>
+                  🏢 الشركات{' '}
+                  <span className="muted">
+                    ({k.companies_total ?? companies.length} · تجارب: {k.trials ?? '—'} · مناديب: {k.reps_total ?? '—'})
+                  </span>
+                </h2>
+                <button className="btn primary" onClick={() => { setErr(''); setShowCreate(true); }}>
+                  + شركة جديدة
+                </button>
+              </div>
+
+              {!home && <div className="muted">جاري التحميل…</div>}
+              {home && companies.length === 0 && (
+                <div className="muted">مفيش شركات لسه — اعمل أول شركة.</div>
+              )}
+
+              {companies.map((t) => {
+                const st = STATES[t.state] || STATES.active;
+                return (
+                  <div className="mrow" key={t.id}>
+                    <div className="grow">
+                      <div className="t">{t.name}</div>
+                      <div className="s">
+                        {t.manager_email || '—'}
+                        {t.is_trial && <> · تجربة</>}
+                        {t.days_left != null && <> · {t.days_left} يوم متبقٍ</>}
+                      </div>
+                    </div>
+                    <span className={`badge ${st[1]}`}>{st[0]}</span>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      مناديب {num(t.reps)} · فواتير {num(t.invoices)}
+                    </span>
+                    <span className="row-actions">
+                      <button className="btn tiny" disabled={busy} onClick={() => setRenewFor(t)}>
+                        🔄 تجديد
+                      </button>
+                      {t.status === 'suspended' ? (
+                        <button className="btn tiny" disabled={busy} onClick={() => setStatus(t, 'active')}>
+                          ▶️ تفعيل
+                        </button>
+                      ) : (
+                        <button className="btn tiny" disabled={busy} onClick={() => setStatus(t, 'suspended')}>
+                          ⏸️ إيقاف
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {tab === 'renewals' && (
+          <div className="card">
+            <h2>🔄 سجل التجديدات</h2>
+            {renewals === undefined && <div className="muted">جاري التحميل…</div>}
+            {renewals !== undefined && renewals.length === 0 && (
+              <div className="muted">لسه مفيش تجديدات.</div>
+            )}
+            {(renewals || []).map((r) => (
+              <div className="sum-row" key={r.id}>
+                <span>
+                  {nameOf(r.tenant_id)}{' '}
+                  <span className="muted">
+                    · لحد {r.until_date}
+                    {r.note ? ` · ${r.note}` : ''} · {dateTime(r.created_at)}
+                  </span>
+                </span>
+                <b style={{ color: 'var(--pri-d)' }}>{r.amount != null ? money(r.amount) : '—'}</b>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <nav className="bottomnav">
+        {TABS.map(([k2, icon, label]) => (
+          <button key={k2} className={'navbtn' + (tab === k2 ? ' on' : '')} onClick={() => setTab(k2)}>
+            <span className="ni">{icon}</span>
+            <span className="nl">{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* ---------- نافذة: شركة جديدة ---------- */}
+      {showCreate && (
+        <div className="modal-backdrop" onClick={() => !busy && setShowCreate(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🏢 شركة جديدة</h2>
+            <form onSubmit={createCompany}>
+              <div className="form-grid">
+                <label>
+                  اسم الشركة *
+                  <input name="name" required minLength={2} placeholder="مثال: شركة النور للتوزيع" autoFocus />
+                </label>
+                <label>
+                  اسم جهة الاتصال
+                  <input name="contact_name" placeholder="اسم صاحب الشركة" />
+                </label>
+                <label>
+                  تليفون
+                  <input name="contact_phone" placeholder="01xxxxxxxxx" />
+                </label>
+                <label>
+                  مدة التجربة (يوم)
+                  <input name="trial_days" type="number" min={1} max={365} defaultValue={14} />
+                </label>
+                <label>
+                  إيميل المدير (للدخول) *
+                  <input name="manager_email" type="email" required placeholder="manager@company.com" />
+                </label>
+                <label>
+                  كلمة سر المدير *
+                  <input name="manager_password" required minLength={6} defaultValue={randPass()} />
+                </label>
+              </div>
+              <p className="muted" style={{ fontSize: 12.5 }}>
+                حساب المدير ده اللي هيفتح «لوحة الشركة» — انسخ بيانات الدخول في مكان آمن.
+              </p>
+              <div className="row gap" style={{ marginTop: 6 }}>
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setShowCreate(false)}>
+                  إلغاء
+                </button>
+                <button type="submit" className="btn grow" disabled={busy}>
+                  {busy ? 'جاري الإنشاء…' : 'إنشاء الشركة + حساب المدير'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- نافذة: تجديد الاشتراك ---------- */}
+      {renewFor && (
+        <div className="modal-backdrop" onClick={() => !busy && setRenewFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🔄 تجديد — {renewFor.name}</h2>
+            <p className="muted" style={{ fontSize: 13 }}>
+              الحالي: {renewFor.ends_at ? dateTime(renewFor.ends_at) : 'بدون تاريخ انتهاء'}
+              {renewFor.state === 'suspended' && ' · (الشركة موقوفة — التجديد لوحده مش بيفعّلها، فعّلها بالزرار)'}
+            </p>
+            <form onSubmit={renew}>
+              <div className="form-grid">
+                <label>
+                  جديد الاشتراك لحد *
+                  <input name="until" type="date" required min={dayStr()} defaultValue={dayStr(30)} />
+                </label>
+                <label>
+                  المبلغ (اختياري)
+                  <input name="amount" type="number" min={0} step="0.01" placeholder="مثال: 1500" />
+                </label>
+                <label>
+                  ملاحظة
+                  <input name="note" placeholder="مثال: دفع نقدي —3 شهور" />
+                </label>
+              </div>
+              <div className="row gap" style={{ marginTop: 6 }}>
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setRenewFor(null)}>
+                  إلغاء
+                </button>
+                <button type="submit" className="btn grow" disabled={busy}>
+                  {busy ? 'جاري الحفظ…' : 'تأكيد التجديد'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import { supabase, APP_NAME, CONFIGURED } from '../lib/supabase';
 import Logo from './Logo';
 import RepShell from './RepShell';
 import ManagerShell from './ManagerShell';
+import FounderShell from './FounderShell';
 
 // موجّه الأدوار: مؤسس / مدير / مندوب — بعد طلب واحد my_app_context()
 export default function App({ session }) {
@@ -43,9 +44,10 @@ export default function App({ session }) {
   if (ctx.kind === 'rep') return <RepShell rep={ctx.rep} ctx={ctx} session={session} />;
 
   if (ctx.kind === 'manager') return <ManagerShell session={session} ctx={ctx} />;
+  if (ctx.kind === 'founder') return <FounderShell session={session} ctx={ctx} />;
 
   const info = {
-    founder: { title: 'لوحة المؤسس', desc: 'إنشاء الشركات والاشتراكات والإيقاف — في المرحلة5.' },
+    founder: { title: 'لوحة المؤسس', desc: 'الشركات والاشتراكات.' },
     manager: { title: 'لوحة الشركة', desc: 'الأصناف والمناديب والفواتير — في المرحلة3.' },
     expired: {
       title: ctx.suspended ? 'الاشتراك موقوف' : (ctx.is_trial ? 'التجربة انتهت' : 'الاشتراك انتهى'),

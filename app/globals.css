@@ -505,3 +505,7 @@ input:focus, select:focus, textarea:focus {
 
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .form-grid { display: flex; flex-direction: column; gap: 10px; }
+
+/* ===== المرحلة5: حالات لوحة المؤسس ===== */
+.banner.success { background: #e6f4ea; color: #137333; border: 1px solid #b7e1c4; }
+.badge.ok { background: #e6f4ea; color: #137333; }

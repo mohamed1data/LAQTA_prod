@@ -431,5 +431,84 @@ await step('handover_cash + rep_home: خزينة (محصّل − مسلَّم)',
   }
 });
 
+
+// =================المرحلة5: المؤسس =================
+console.log('== 09_founder ==');
+await step('09_founder.sql', () => db.exec(SQL('09_founder.sql')));
+
+await step('founder_home: مؤسس يشوف الشركات + إجماليات بدون مبيعات', async () => {
+  await asUser(fuId);
+  const r = await db.query(`select founder_home() as h`);
+  const h = r.rows[0].h;
+  if (h.error) throw new Error(JSON.stringify(h));
+  if (!Array.isArray(h.companies) || h.companies.length < 1) throw new Error('مفيش شركات');
+  if (typeof h.kpis.active !== 'number' || typeof h.kpis.expiring_soon !== 'number')
+    throw new Error('kpis ناقصة: ' + JSON.stringify(h.kpis));
+  const t = h.companies.find((c) => c.id === tenantId);
+  if (!t) throw new Error('الشركة التجريبية مش في القائمة');
+  if (t.manager_email !== 'manager@x.com') throw new Error('manager_email: ' + t.manager_email);
+  const s2 = JSON.stringify(h);
+  if (/today_sales|custody|revenue|sales_total/.test(s2)) throw new Error('founder_home رجّع مبيعات!');
+});
+
+await step('founder_home للمدير → غير مصرح', async () => {
+  await asUser(muId);
+  const r = await db.query(`select founder_home() as h`);
+  if (r.rows[0].h.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].h));
+});
+
+await step('set_tenant_status: إيقاف → المدير expired ثم تفعيل → manager', async () => {
+  await asUser(fuId);
+  let r = await db.query(`select set_tenant_status($1, 'suspended') as x`, [tenantId]);
+  if (r.rows[0].x.status !== 'suspended') throw new Error(JSON.stringify(r.rows[0].x));
+
+  await asUser(muId);
+  r = await db.query(`select my_app_context() as c`);
+  const c1 = r.rows[0].c;
+  if (c1.kind !== 'expired' || !c1.suspended) throw new Error('المدير لسه شغال: ' + JSON.stringify(c1));
+
+  await asUser(fuId);
+  r = await db.query(`select set_tenant_status($1, 'active') as x`, [tenantId]);
+  if (r.rows[0].x.status !== 'active') throw new Error(JSON.stringify(r.rows[0].x));
+
+  await asUser(muId);
+  r = await db.query(`select my_app_context() as c`);
+  if (r.rows[0].c.kind !== 'manager') throw new Error('رجع manager فشل: ' + JSON.stringify(r.rows[0].c));
+});
+
+await step('set_tenant_status للمدير → غير مصرح', async () => {
+  await asUser(muId);
+  const r = await db.query(`select set_tenant_status($1, 'active') as x`, [tenantId]);
+  if (r.rows[0].x.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].x));
+});
+
+await step('renew_subscription: تاريخ + مبلغ + ملاحظة + سجل + نهاية التجربة', async () => {
+  await asUser(fuId);
+  const until = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
+  const r = await db.query(`select renew_subscription($1, $2::date, $3, $4) as x`,
+    [tenantId, until, 750, 'تجديد يدوي']);
+  const x = r.rows[0].x;
+  if (x.error) throw new Error(JSON.stringify(x));
+  if (x.until !== until || Number(x.days_left) < 44) throw new Error(JSON.stringify(x));
+
+  await asPostgres();
+  const t = await db.query(`select is_trial, subscription_ends_at from tenants where id = $1`, [tenantId]);
+  if (t.rows[0].is_trial !== false) throw new Error('is_trial لسه true');
+  const rr = await db.query(`select count(*)::int as n, max(amount) as amt from subscription_renewals where tenant_id = $1`, [tenantId]);
+  if (rr.rows[0].n < 1 || Number(rr.rows[0].amt) !== 750) throw new Error(JSON.stringify(rr.rows[0]));
+});
+
+await step('renew_subscription: تاريخ قديم → مرفوض + المدير غير مصرح', async () => {
+  await asUser(fuId);
+  const past = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
+  let r = await db.query(`select renew_subscription($1, $2::date) as x`, [tenantId, past]);
+  if (r.rows[0].x.error !== 'bad_date') throw new Error(JSON.stringify(r.rows[0].x));
+
+  await asUser(muId);
+  const soon = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  r = await db.query(`select renew_subscription($1, $2::date) as x`, [tenantId, soon]);
+  if (r.rows[0].x.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].x));
+});
+
 console.log(failed ? '\n⚠️ في اختبارات فشلت — راجعها فوق.' : '\n🎉 كل الاختبارات نجحت — السكيم والصلاحيات والدوال شغالة.');
 process.exit(failed ? 1 : 0);
