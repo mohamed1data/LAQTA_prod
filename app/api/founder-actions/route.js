@@ -47,6 +47,79 @@ export async function POST(req) {
   let body;
   try { body = await req.json(); } catch (e) { return json({ error: 'طلب غير صالح' }, 400); }
 
+  const action = String(body.action || 'create_company');
+
+  // ---------- تغيير كلمة سر مدير الشركة ----------
+  if (action === 'change_manager_password') {
+    const tenant_id = body.tenant_id;
+    const password = String(body.password || '');
+    if (password.length < 6) return json({ error: 'كلمة السر6 أحرف على الأقل' }, 400);
+
+    const { data: mp, error: mpe } = await admin
+      .from('profiles')
+      .select('auth_user_id, email')
+      .eq('tenant_id', tenant_id)
+      .eq('role', 'manager')
+      .limit(1)
+      .maybeSingle();
+    if (mpe) return json({ error: mpe.message }, 500);
+    if (!mp) return json({ error: 'no_manager' }, 404);
+
+    const { error: uerr2 } = await admin.auth.admin.updateUserById(mp.auth_user_id, { password });
+    if (uerr2) return json({ error: uerr2.message }, 400);
+    return json({ ok: true, email: mp.email });
+  }
+
+  // ---------- حذف الشركة نهائيًا (بيانات + صور + حسابات الدخول) ----------
+  if (action === 'delete_company') {
+    const tenant_id = body.tenant_id;
+    const confirm_name = String(body.confirm_name || '').trim();
+
+    const { data: t, error: terr0 } = await admin
+      .from('tenants')
+      .select('id, name')
+      .eq('id', tenant_id)
+      .maybeSingle();
+    if (terr0) return json({ error: terr0.message }, 500);
+    if (!t) return json({ error: 'الشركة مش موجودة' }, 404);
+    if (confirm_name !== t.name) return json({ error: 'name_mismatch' }, 400);
+
+    // حسابات الدخول المرتبطة (مدير + مناديب)
+    const [profs, repsRows] = await Promise.all([
+      admin.from('profiles').select('auth_user_id').eq('tenant_id', tenant_id),
+      admin.from('reps').select('auth_user_id').eq('tenant_id', tenant_id),
+    ]);
+    const uids = [...new Set(
+      [...(profs.data || []), ...(repsRows.data || [])]
+        .map((x) => x.auth_user_id)
+        .filter(Boolean)
+    )];
+
+    // حذف الشركة — كل جداولها cascade ✅
+    const { error: derr } = await admin.from('tenants').delete().eq('id', tenant_id);
+    if (derr) return json({ error: derr.message }, 500);
+
+    // حسابات الدخول في Auth
+    for (const u of uids) await admin.auth.admin.deleteUser(u).catch(() => {});
+
+    // صور الاستلام {tenant}/{rep}/*.jpg (best-effort)
+    try {
+      const { data: dirs } = await admin.storage.from('invoices').list(tenant_id);
+      for (const d of dirs || []) {
+        if (!d.name) continue;
+        const { data: files } = await admin.storage.from('invoices').list(`${tenant_id}/${d.name}`);
+        if (files && files.length) {
+          await admin.storage.from('invoices').remove(
+            files.map((f) => `${tenant_id}/${d.name}/${f.name}`)
+          );
+        }
+      }
+    } catch { /* الصور مش أساسية على الحذف */ }
+
+    return json({ ok: true, name: t.name });
+  }
+
+  // ---------- إنشاء شركة ----------
   const name = String(body.name || '').trim();
   const contact_name = String(body.contact_name || '').trim() || null;
   const contact_phone = String(body.contact_phone || '').trim() || null;

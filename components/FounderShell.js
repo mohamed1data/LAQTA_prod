@@ -33,6 +33,9 @@ export default function FounderShell({ session, ctx }) {
   const [busy, setBusy] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [renewFor, setRenewFor] = useState(null);
+  const [pwFor, setPwFor] = useState(null);
+  const [delFor, setDelFor] = useState(null);
+  const [delConfirm, setDelConfirm] = useState('');
   const [renewals, setRenewals] = useState(undefined);
 
   const loadHome = useCallback(() => {
@@ -145,6 +148,60 @@ export default function FounderShell({ session, ctx }) {
     }
   }
 
+  // ---------- أوامر جديدة: باسورد المدير + حذف الشركة ----------
+  async function postFounder(payload) {
+    const { data: sd } = await supabase.auth.getSession();
+    const token = sd?.session?.access_token;
+    if (!token) return { error: 'انتهت الجلسة — اخرج وادخل تاني.' };
+    try {
+      const res = await fetch('/api/founder-actions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        const friendly = {
+          missing_token: 'انتهت الجلسة — اخرج وادخل تاني.',
+          invalid_token: 'انتهت الجلسة — اخرج وادخل تاني.',
+          no_profile: 'الحساب ده مش مسجّل في النظام.',
+          forbidden: 'غير مصرح — لازم تكون مؤسس.',
+          no_manager: 'مفيش حساب مدير مرتبط بالشركة دي.',
+          name_mismatch: 'الاسم متطابقش — اكتبه بالظبط.',
+        };
+        return { error: friendly[data.error] || data.error || 'فشلت العملية' };
+      }
+      return { data };
+    } catch {
+      return { error: 'تعذّر الاتصال بالسيرفر.' };
+    }
+  }
+
+  async function changePw(e) {
+    e.preventDefault();
+    const password = new FormData(e.target).get('password');
+    setBusy(true);
+    setErr('');
+    const r = await postFounder({ action: 'change_manager_password', tenant_id: pwFor.id, password });
+    setBusy(false);
+    if (r.error) return setErr(r.error);
+    setMsg(`تم تغيير باسورد ${r.data.email} — الجديد: ${password}`);
+    setPwFor(null);
+  }
+
+  async function deleteCompany(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErr('');
+    const r = await postFounder({ action: 'delete_company', tenant_id: delFor.id, confirm_name: delConfirm });
+    setBusy(false);
+    if (r.error) return setErr(r.error);
+    setMsg(`تم حذف «${r.data.name}» نهائيًا.`);
+    setDelFor(null);
+    setDelConfirm('');
+    loadHome();
+  }
+
   async function signOut() {
     await supabase.auth.signOut();
   }
@@ -220,6 +277,12 @@ export default function FounderShell({ session, ctx }) {
                     <span className="row-actions">
                       <button className="btn tiny" disabled={busy} onClick={() => setRenewFor(t)}>
                         🔄 تجديد
+                      </button>
+                      <button className="btn tiny" disabled={busy} onClick={() => { setErr(''); setPwFor(t); }}>
+                        🔑 باسورد
+                      </button>
+                      <button className="btn tiny" disabled={busy} onClick={() => { setErr(''); setDelConfirm(''); setDelFor(t); }}>
+                        🗑️ حذف
                       </button>
                       {t.status === 'suspended' ? (
                         <button className="btn tiny" disabled={busy} onClick={() => setStatus(t, 'active')}>
@@ -348,6 +411,83 @@ export default function FounderShell({ session, ctx }) {
                 </button>
                 <button type="submit" className="btn grow" disabled={busy}>
                   {busy ? 'جاري الحفظ…' : 'تأكيد التجديد'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- نافذة: تغيير باسورد المدير ---------- */}
+      {pwFor && (
+        <div className="modal-backdrop" onClick={() => !busy && setPwFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🔑 باسورد مدير «{pwFor.name}»</h2>
+            <p className="muted" style={{ fontSize: 13 }}>
+              {pwFor.manager_email || 'مفيش إيميل مدير ظاهر'} — الجديد بيسري فورًا على الدخول.
+            </p>
+            <form onSubmit={changePw}>
+              <div className="form-grid">
+                <label>
+                  كلمة السر الجديدة *
+                  <input name="password" required minLength={6} defaultValue={randPass()} autoFocus />
+                </label>
+              </div>
+              <div className="row gap" style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn tiny"
+                  onClick={(e) => {
+                    const inp = e.target.closest('form').querySelector('[name="password"]');
+                    if (inp) inp.value = randPass();
+                  }}
+                >
+                  🎲 توليد
+                </button>
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setPwFor(null)}>
+                  إلغاء
+                </button>
+                <button type="submit" className="btn grow" disabled={busy}>
+                  {busy ? 'جاري التغيير…' : 'حفظ الباسورد'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- نافذة: حذف الشركة نهائيًا ---------- */}
+      {delFor && (
+        <div className="modal-backdrop" onClick={() => !busy && setDelFor(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🗑️ حذف «{delFor.name}» نهائيًا</h2>
+            <div className="banner danger">
+              هيمسح: الفواتير · العملاء · الأصناف · المناديب · صور الاستلام · حسابات الدخول (المدير والمناديب) —
+              <b> مفيش تراجع.</b>
+            </div>
+            <form onSubmit={deleteCompany}>
+              <div className="form-grid">
+                <label>
+                  اكتب اسم الشركة بالظبط للتأكيد: <b>{delFor.name}</b>
+                  <input
+                    value={delConfirm}
+                    onChange={(e) => setDelConfirm(e.target.value)}
+                    placeholder={delFor.name}
+                    autoFocus
+                  />
+                </label>
+              </div>
+              <div className="row gap" style={{ marginTop: 6 }}>
+                <button type="button" className="btn ghost" disabled={busy} onClick={() => setDelFor(null)}>
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="btn grow"
+                  disabled={busy || delConfirm.trim() !== delFor.name}
+                  style={{ background: 'var(--danger)', color: '#fff' }}
+                >
+                  {busy ? 'جاري الحذف…' : 'احذف نهائيًا'}
                 </button>
               </div>
             </form>
