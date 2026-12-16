@@ -95,9 +95,50 @@ export async function POST(req) {
         .filter(Boolean)
     )];
 
-    // حذف الشركة — كل جداولها cascade ✅
-    const { error: derr } = await admin.from('tenants').delete().eq('id', tenant_id);
-    if (derr) return json({ error: derr.message }, 500);
+    // حذف مرتب من الأوراق للجذر — في جداول FK من غير cascade
+    // (invoice_items←products · stock_doc_items←products · invoices←clients/reps · …)
+    try {
+      const byTenant = async (table) => {
+        const { error } = await admin.from(table).delete().eq('tenant_id', tenant_id);
+        if (error) throw new Error(`${table}: ${error.message}`);
+      };
+      const chunked = async (table, col, ids) => {
+        for (let i = 0; i < ids.length; i += 100) {
+          const { error } = await admin.from(table).delete().in(col, ids.slice(i, i + 100));
+          if (error) throw new Error(`${table}: ${error.message}`);
+        }
+      };
+
+      //1) الأوراق: بنود الفواتير وبنود الاستلام (مش معاهم tenant_id)
+      const { data: invIds, error: e1 } = await admin
+        .from('invoices').select('id').eq('tenant_id', tenant_id);
+      if (e1) throw new Error(`invoices: ${e1.message}`);
+      await chunked('invoice_items', 'invoice_id', (invIds || []).map((x) => x.id));
+
+      const { data: docIds, error: e2 } = await admin
+        .from('stock_docs').select('id').eq('tenant_id', tenant_id);
+      if (e2) throw new Error(`stock_docs: ${e2.message}`);
+      await chunked('stock_doc_items', 'doc_id', (docIds || []).map((x) => x.id));
+
+      //2) الفواتير/الاستلام/التسليمات — قبل العملاء والمناديب والمنتجات
+      await byTenant('invoices');
+      await byTenant('stock_docs');
+      await byTenant('cash_handovers');
+
+      //3) بقية الجداول
+      await byTenant('clients');
+      await byTenant('products');
+      await byTenant('reps');
+      await byTenant('subscription_renewals');
+      await byTenant('settings');
+      await byTenant('profiles');
+
+      //4) الشركة نفسها
+      const { error: derr } = await admin.from('tenants').delete().eq('id', tenant_id);
+      if (derr) throw new Error(derr.message);
+    } catch (e) {
+      return json({ error: `فشل الحذف: ${e.message}` }, 500);
+    }
 
     // حسابات الدخول في Auth
     for (const u of uids) await admin.auth.admin.deleteUser(u).catch(() => {});
