@@ -5,6 +5,7 @@
 // كلها تبدأ باختيار المحل وتنتهي بإيصال جاهز للطباعة/الصورة/واتساب.
 // ============================================================
 import { useEffect, useState } from 'react';
+import { saveEditing, clearEditing, queuePending, isOfflineError } from '../lib/offline';
 import { supabase } from '../lib/supabase';
 import { money, num, dateTime } from '../lib/format';
 import InvoiceDoc from './InvoiceDoc';
@@ -21,10 +22,12 @@ function ClientPicker({ onPick, back }) {
       .from('clients')
       .select('id, name, phone')
       .order('name')
+      .limit(200)
       .then(({ data, error }) => setClients(error ? [] : data || []));
     supabase
       .from('client_balances')
       .select('client_id, balance')
+      .limit(2000)
       .then(({ data }) => {
         const m = {};
         (data || []).forEach((r) => { m[r.client_id] = Number(r.balance); });
@@ -134,10 +137,11 @@ function ReceiptActions({ wa, useWa, onErr, doPrint, shareImage, openWhatsapp })
 // ============================================================
 //1) التحصيل
 // ============================================================
-export function CollectionFlow({ rep, ctx, onClose }) {
-  const [step, setStep] = useState('client');
-  const [client, setClient] = useState(null);
-  const [amount, setAmount] = useState('');
+export function CollectionFlow({ rep, ctx, onClose, draft }) {
+  const D0 = draft?.payload || null;
+  const [step, setStep] = useState(D0 ? 'amount' : 'client');
+  const [client, setClient] = useState(D0?.client || null);
+  const [amount, setAmount] = useState(D0?.amount || '');
   const [result, setResult] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -155,18 +159,36 @@ export function CollectionFlow({ rep, ctx, onClose }) {
     balanceAfter: client && result ? client.balance - Number(result.amount) : null,
   });
 
+  // حفظ محلي بعد كل تغيير (أوفلاين)
+  useEffect(() => {
+    if (step === 'done' || !client) return;
+    saveEditing('collection', { client, amount });
+  }, [client, amount, step]);
+
   async function confirm() {
     const amt = Number(amount);
     if (!(amt > 0)) return setErr('اكتب المبلغ اللي قبضته.');
     setBusy(true);
     setErr('');
     try {
-      const { data, error } = await supabase.rpc('create_collection', {
-        p_client_id: client.id,
-        p_amount: amt,
-        p_note: null,
-      });
-      if (error) return setErr(error.message);
+      const payload = { p_client_id: client.id, p_amount: amt, p_note: null };
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queuePending('collection', payload);
+        await clearEditing('collection');
+        onClose();
+        return;
+      }
+      const { data, error } = await supabase.rpc('create_collection', payload);
+      if (error) {
+        if (isOfflineError(error)) {
+          await queuePending('collection', payload);
+          await clearEditing('collection');
+          onClose();
+          return;
+        }
+        return setErr(error.message);
+      }
+      await clearEditing('collection');
       setResult(data);
       setStep('done');
     } finally {
@@ -269,11 +291,12 @@ export function CollectionFlow({ rep, ctx, onClose }) {
 // ============================================================
 //2) المرتجع
 // ============================================================
-export function ReturnFlow({ rep, ctx, onClose }) {
-  const [step, setStep] = useState('client');
-  const [client, setClient] = useState(null);
+export function ReturnFlow({ rep, ctx, onClose, draft }) {
+  const D0 = draft?.payload || null;
+  const [step, setStep] = useState(D0 ? 'items' : 'client');
+  const [client, setClient] = useState(D0?.client || null);
   const [catalog, setCatalog] = useState(undefined);
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(D0?.cart || []);
   const [result, setResult] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -322,16 +345,38 @@ export function ReturnFlow({ rep, ctx, onClose }) {
     );
   }
 
+  // حفظ محلي بعد كل تغيير (أوفلاين)
+  useEffect(() => {
+    if (step === 'done' || !client) return;
+    saveEditing('return', { client, cart });
+  }, [client, cart, step]);
+
   async function confirm() {
     setBusy(true);
     setErr('');
     try {
-      const { data, error } = await supabase.rpc('create_return', {
+      const payload = {
         p_client_id: client.id,
         p_items: cart.map((x) => ({ product_id: x.product_id, quantity: x.quantity })),
         p_note: null,
-      });
-      if (error) return setErr(error.message);
+      };
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queuePending('return', payload);
+        await clearEditing('return');
+        onClose();
+        return;
+      }
+      const { data, error } = await supabase.rpc('create_return', payload);
+      if (error) {
+        if (isOfflineError(error)) {
+          await queuePending('return', payload);
+          await clearEditing('return');
+          onClose();
+          return;
+        }
+        return setErr(error.message);
+      }
+      await clearEditing('return');
       setResult(data);
       setStep('done');
     } finally {
@@ -439,12 +484,19 @@ export function ReturnFlow({ rep, ctx, onClose }) {
 // ============================================================
 //3) تسليم النقدية
 // ============================================================
-export function HandoverFlow({ home, onClose }) {
-  const [amount, setAmount] = useState('');
-  const [note, setNote] = useState('');
+export function HandoverFlow({ home, onClose, draft }) {
+  const D0 = draft?.payload || null;
+  const [amount, setAmount] = useState(D0?.amount || '');
+  const [note, setNote] = useState(D0?.note || '');
   const [done, setDone] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // حفظ محلي بعد كل تغيير (أوفلاين)
+  useEffect(() => {
+    if (done || (!amount && !note)) return;
+    saveEditing('handover', { amount, note });
+  }, [amount, note, done]);
 
   async function confirm() {
     const amt = Number(amount);
@@ -455,11 +507,24 @@ export function HandoverFlow({ home, onClose }) {
     setBusy(true);
     setErr('');
     try {
-      const { data, error } = await supabase.rpc('handover_cash', {
-        p_amount: amt,
-        p_note: note.trim() || null,
-      });
-      if (error) return setErr(error.message);
+      const payload = { p_amount: amt, p_note: note.trim() || null };
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queuePending('handover', payload);
+        await clearEditing('handover');
+        onClose();
+        return;
+      }
+      const { data, error } = await supabase.rpc('handover_cash', payload);
+      if (error) {
+        if (isOfflineError(error)) {
+          await queuePending('handover', payload);
+          await clearEditing('handover');
+          onClose();
+          return;
+        }
+        return setErr(error.message);
+      }
+      await clearEditing('handover');
       setDone(data);
     } finally {
       setBusy(false);

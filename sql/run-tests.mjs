@@ -510,5 +510,24 @@ await step('renew_subscription: تاريخ قديم → مرفوض + المدي�
   if (r.rows[0].x.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].x));
 });
 
+
+// =================المرحلة6: الأداء =================
+console.log('== 10_perf ==');
+await step('10_perf.sql', () => db.exec(SQL('10_perf.sql')));
+
+await step('10_perf: الفهارس الأساسية موجودة', async () => {
+  const r = await db.query(`select indexname from pg_indexes where schemaname = 'public'`);
+  const names = r.rows.map((x) => x.indexname);
+  const need = [
+    'idx_invoices_tenant_rep_created',
+    'idx_invoices_tenant_created',
+    'idx_stock_docs_tenant_rep_created',
+    'idx_cash_handovers_tenant_rep_created',
+    'idx_invoice_items_invoice',
+    'idx_clients_tenant_name',
+  ];
+  for (const n of need) if (!names.includes(n)) throw new Error('فهرس ناقص: ' + n);
+});
+
 console.log(failed ? '\n⚠️ في اختبارات فشلت — راجعها فوق.' : '\n🎉 كل الاختبارات نجحت — السكيم والصلاحيات والدوال شغالة.');
 process.exit(failed ? 1 : 0);

@@ -7,6 +7,7 @@ import Logo from './Logo';
 import ReceiveFlow from './ReceiveFlow';
 import SaleWizard from './SaleWizard';
 import { CollectionFlow, ReturnFlow, HandoverFlow } from './CashFlows';
+import { pendingDrafts, editingDrafts, deleteDraft, isOfflineError } from '../lib/offline';
 
 const TABS = [
   ['home', '🏠', 'الرئيسية'],
@@ -24,6 +25,11 @@ export default function RepShell({ rep, ctx, session }) {
 
   const [collections, setCollections] = useState(undefined);
   const [handovers, setHandovers] = useState(undefined);
+
+  // طابور الأوفلاين (spec §9): مسودات لم تُرفع + تعديل قيد التنفيذ
+  const [queue, setQueue] = useState({ pending: [], editing: [] });
+  const [flowDraft, setFlowDraft] = useState(null);
+  const [qMsg, setQMsg] = useState('');
 
   const loadHome = useCallback(() => {
     supabase.rpc('rep_home').then(({ data, error }) => {
@@ -49,9 +55,23 @@ export default function RepShell({ rep, ctx, session }) {
       .then(({ data, error }) => setHandovers(error ? [] : data || []));
   }, []);
 
+  const refreshQueue = useCallback(() => {
+    Promise.all([pendingDrafts(), editingDrafts()])
+      .then(([p, e]) => setQueue({ pending: p, editing: e }))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     loadHome();
   }, [loadHome]);
+
+  // فحص الطابور عند الفتح + أول ما النت يرجع
+  useEffect(() => {
+    refreshQueue();
+    const on = () => refreshQueue();
+    window.addEventListener('online', on);
+    return () => window.removeEventListener('online', on);
+  }, [refreshQueue]);
 
   useEffect(() => {
     if (tab === 'collections') loadCollections();
@@ -61,7 +81,60 @@ export default function RepShell({ rep, ctx, session }) {
 
   function closeFlow() {
     setFlow(null);
+    setFlowDraft(null);
     loadHome();
+    refreshQueue();
+  }
+
+  const KIND_LABEL = {
+    sale: 'فاتورة بيع',
+    receive: 'فاتورة استلام',
+    collection: 'إيصال تحصيل',
+    return: 'إيصال مرتجع',
+    handover: 'تسليم نقدي',
+  };
+
+  async function uploadDraft(d) {
+    const pay = d.payload || {};
+    setErr('');
+    setQMsg('');
+    try {
+      if (d.kind === 'receive') {
+        // الاستلام محتاج تأكيد يدوي → نفتح الشاشة بالمحفوظ
+        setFlowDraft(d);
+        setFlow('receive');
+        return;
+      }
+      let error = null;
+      if (d.kind === 'sale') ({ error } = await supabase.rpc('create_sale', pay));
+      else if (d.kind === 'collection') ({ error } = await supabase.rpc('create_collection', pay));
+      else if (d.kind === 'return') ({ error } = await supabase.rpc('create_return', pay));
+      else if (d.kind === 'handover') ({ error } = await supabase.rpc('handover_cash', pay));
+      if (error) {
+        if (isOfflineError({ message: error.message })) {
+          return setErr('لسه مفيش شبكة — هنعيد الرفع أول ما ترجع.');
+        }
+        // خطأ دائم (مش أوفلاين) → نخرج المسودة ونورّي السبب
+        await deleteDraft(d.id);
+        refreshQueue();
+        return setErr(error.message);
+      }
+      await deleteDraft(d.id);
+      setQMsg(`تم رفع ${KIND_LABEL[d.kind] || 'المحفوظ'} ✅`);
+      refreshQueue();
+      loadHome();
+    } catch {
+      setErr('تعذّر الرفع — جرّب تاني.');
+    }
+  }
+
+  async function uploadAll() {
+    for (const d of [...queue.pending]) await uploadDraft(d);
+  }
+
+  function resumeDraft(d) {
+    setFlowDraft(d);
+    setFlow(d.kind);
   }
 
   const stock = (home && home.stock) || [];
@@ -78,6 +151,27 @@ export default function RepShell({ rep, ctx, session }) {
 
       <main className="content">
         {err && <div className="banner danger">{err}</div>}
+        {qMsg && <div className="banner success">{qMsg}</div>}
+        {queue.pending.length > 0 && (
+          <div className="banner warn">
+            📦 عندك {queue.pending.length} محفوظ محليًا (
+            {queue.pending.map((d) => KIND_LABEL[d.kind] || d.kind).join('، ')})
+            {typeof navigator !== 'undefined' && navigator.onLine
+              ? ' — الشبكة رجعت، ارفعها دلوقتي:'
+              : ' — هترفع أول ما النت يرجع.'}
+            <button className="btn tiny" style={{ marginInlineStart: 8 }} onClick={uploadAll}>
+              ⬆️ ارفعها
+            </button>
+          </div>
+        )}
+        {queue.pending.length === 0 && queue.editing.length > 0 && (
+          <div className="banner info">
+            ✏️ عندك مسودة {KIND_LABEL[queue.editing[0].kind] || ''} لم تُرفع — تكمل؟{' '}
+            <button className="btn tiny" onClick={() => resumeDraft(queue.editing[0])}>
+              تكمل
+            </button>
+          </div>
+        )}
 
         {tab === 'home' && (
           <>
@@ -229,7 +323,7 @@ export default function RepShell({ rep, ctx, session }) {
       </nav>
 
       {flow === 'receive' && (
-        <ReceiveFlow session={session} onClose={closeFlow} />
+        <ReceiveFlow session={session} onClose={closeFlow} draft={flowDraft} />
       )}
       {flow === 'sale' && (
         <SaleWizard
@@ -237,16 +331,17 @@ export default function RepShell({ rep, ctx, session }) {
           tenantName={ctx?.tenant_name}
           footerPhone={ctx?.invoice_footer_phone}
           onClose={closeFlow}
+          draft={flowDraft}
         />
       )}
       {flow === 'collection' && (
-        <CollectionFlow rep={rep} ctx={ctx} onClose={closeFlow} />
+        <CollectionFlow rep={rep} ctx={ctx} onClose={closeFlow} draft={flowDraft} />
       )}
       {flow === 'return' && (
-        <ReturnFlow rep={rep} ctx={ctx} onClose={closeFlow} />
+        <ReturnFlow rep={rep} ctx={ctx} onClose={closeFlow} draft={flowDraft} />
       )}
       {flow === 'handover' && (
-        <HandoverFlow home={home} onClose={closeFlow} />
+        <HandoverFlow home={home} onClose={closeFlow} draft={flowDraft} />
       )}
     </div>
   );

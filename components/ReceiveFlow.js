@@ -5,7 +5,8 @@
 // كاميرا → قراءة ذكية → شاشة تأكيد (±/حذف/إضافة صنف) → confirm_receive
 // الاحتياطي دائمًا: إدخال يدوي (أي فشل في القراءة لا يوقف المندوب).
 // ============================================================
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { saveEditing, clearEditing, queuePending, isOfflineError } from '../lib/offline';
 import { supabase } from '../lib/supabase';
 import { money, num } from '../lib/format';
 
@@ -40,7 +41,7 @@ function fileToB64(file, max = 1600, quality = 0.85) {
   });
 }
 
-export default function ReceiveFlow({ session, onClose }) {
+export default function ReceiveFlow({ session, onClose, draft }) {
   const [step, setStep] = useState('capture'); // capture | scanning | confirm | done
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,6 +55,29 @@ export default function ReceiveFlow({ session, onClose }) {
   const [picker, setPicker] = useState(false);
   const [cat, setCat] = useState(undefined); // undefined=تحميل · []=فارغ/خطأ · array
   const [catQ, setCatQ] = useState('');
+
+  // استعادة مسودة أوفلاين: صورة محفوظة (+ سطور) — مرة واحدة عند الفتح
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    const p = draft?.payload;
+    if (!p) return;
+    if (!p.photoB64 && !((p.lines || []).length && p.atConfirm)) return;
+    restoredRef.current = true;
+    setPhotoB64(p.photoB64 || null);
+    if (p.atConfirm) {
+      setLines(p.lines || []);
+      setScanned(!!p.scanned);
+      setScanError(p.scanError || null);
+      setPhotoPath(p.photoPath || null);
+      setPhotoUrl(p.photoUrl || null);
+      setStep('confirm');
+    } else {
+      setStep('scanning');
+      doScan(p.photoB64);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const fileRef = useRef(null);
 
   function reset() {
@@ -81,6 +105,7 @@ export default function ReceiveFlow({ session, onClose }) {
     try {
       const b64 = await fileToB64(f);
       setPhotoB64(b64);
+      saveEditing('receive', { photoB64: b64 }); // محلي أولًا (spec §9)
       setStep('scanning');
       await doScan(b64);
     } catch {
@@ -184,20 +209,39 @@ export default function ReceiveFlow({ session, onClose }) {
           ? { product_id: l.product_id, quantity: l.quantity }
           : { product_text: (l.product_text || l.name || '').trim(), quantity: l.quantity }
       );
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queuePending('receive', { photoB64, lines, scanned, scanError, photoPath, photoUrl, atConfirm: true });
+        await clearEditing('receive');
+        onClose();
+        return;
+      }
       const { data, error } = await supabase.rpc('confirm_receive', {
         p_items,
         p_photo_path: photoPath,
       });
       if (error) {
+        if (isOfflineError(error)) {
+          await queuePending('receive', { photoB64, lines, scanned, scanError, photoPath, photoUrl, atConfirm: true });
+          await clearEditing('receive');
+          onClose();
+          return;
+        }
         setErr(error.message);
         return;
       }
+      await clearEditing('receive');
       setResult(data);
       setStep('done');
     } finally {
       setBusy(false);
     }
   }
+
+  // حفظ تلقائي في شاشة التأكيد (كل تعديل على السطور/الصورة)
+  useEffect(() => {
+    if (step !== 'confirm') return;
+    saveEditing('receive', { photoB64, lines, scanned, scanError, photoPath, photoUrl, atConfirm: true });
+  }, [step, lines, photoB64, scanned, scanError, photoPath, photoUrl]);
 
   const total = lines.reduce(
     (s, l) => s + (Number(l.unit_price) || 0) * Number(l.quantity || 0),

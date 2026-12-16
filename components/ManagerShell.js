@@ -61,6 +61,7 @@ export default function ManagerShell({ session, ctx }) {
       .select('id, name, unit, price, active')
       .order('active', { ascending: false })
       .order('name')
+        .limit(500)
       .then(({ data, error }) => setProducts(error ? [] : data || []));
   }, []);
 

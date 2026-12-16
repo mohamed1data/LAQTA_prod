@@ -6,18 +6,21 @@
 // لا نمنع البيع أبدًا: اللوكيشن اختياري دائمًا.
 // ============================================================
 import { useEffect, useState } from 'react';
+import { saveEditing, clearEditing, queuePending, isOfflineError } from '../lib/offline';
 import { supabase } from '../lib/supabase';
 import { money, num, dateTime } from '../lib/format';
 import InvoiceDoc from './InvoiceDoc';
 import { renderInvoiceImage } from '../lib/invoiceImage';
 
-export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDone }) {
-  const [step, setStep] = useState('loc'); // loc | client | items | pay | review | done
+export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDone, draft }) {
+  // استعادة مسودة أوفلاين (spec §9) — المسودة ما تتحذفش
+  const D0 = draft && draft.status !== 'pending' ? draft.payload || null : null;
+  const [step, setStep] = useState(D0?.step || 'loc'); // loc | client | items | pay | review | done
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
   // لوكيشن
-  const [loc, setLoc] = useState(null);
+  const [loc, setLoc] = useState(D0?.loc || null);
   const [locMsg, setLocMsg] = useState('');
 
   // محل
@@ -26,14 +29,14 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
   const [newMode, setNewMode] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [client, setClient] = useState(null);
+  const [client, setClient] = useState(D0?.client || null);
 
   // أصناف
   const [catalog, setCatalog] = useState(undefined);
-  const [cart, setCart] = useState([]); // {product_id, name, quantity}
+  const [cart, setCart] = useState(D0?.cart || []); // {product_id, name, quantity}
 
   // دفع
-  const [paid, setPaid] = useState(0);
+  const [paid, setPaid] = useState(D0?.paid || 0);
   const [paidInput, setPaidInput] = useState('');
 
   // النتيجة
@@ -53,6 +56,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         .from('clients')
         .select('id, name, phone')
         .order('name')
+        .limit(200)
         .then(({ data, error }) => setClients(error ? [] : data || []));
     }
     if (step === 'items' && catalog === undefined) {
@@ -61,9 +65,17 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         .select('id, name, unit, price')
         .eq('active', true)
         .order('name')
+        .limit(500)
         .then(({ data, error }) => setCatalog(error ? [] : data || []));
     }
   }, [step, clients, catalog]);
+
+  // ---------- حفظ محلي بعد كل تغيير (أوفلاين — قبل أي إرسال) ----------
+  useEffect(() => {
+    if (step === 'done') return;
+    if (!(client || cart.length)) return; // مفيش إدخال لسه
+    saveEditing('sale', { step, loc, client, cart, paid });
+  }, [step, loc, client, cart, paid]);
 
   // ---------- خطوة1: اللوكيشن ----------
   function askLoc() {
@@ -140,17 +152,34 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
   async function confirm() {
     setBusy(true);
     setErr('');
+    const p_items = cart.map((x) => ({ product_id: x.product_id, quantity: x.quantity }));
+    const payload = {
+      p_client_id: client.id,
+      p_items,
+      p_paid: paid,
+      p_lat: loc?.lat ?? null,
+      p_lng: loc?.lng ?? null,
+      p_note: null,
+    };
     try {
-      const p_items = cart.map((x) => ({ product_id: x.product_id, quantity: x.quantity }));
-      const { data, error } = await supabase.rpc('create_sale', {
-        p_client_id: client.id,
-        p_items,
-        p_paid: paid,
-        p_lat: loc?.lat ?? null,
-        p_lng: loc?.lng ?? null,
-        p_note: null,
-      });
-      if (error) return setErr(error.message);
+      // النت مقطوع → نحفظ في طابور الرفع ونغلق (بانر الرئيسية يرفعها أول ما يرجع)
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queuePending('sale', payload);
+        await clearEditing('sale');
+        onClose();
+        return;
+      }
+      const { data, error } = await supabase.rpc('create_sale', payload);
+      if (error) {
+        if (isOfflineError(error)) {
+          await queuePending('sale', payload);
+          await clearEditing('sale');
+          onClose();
+          return;
+        }
+        return setErr(error.message);
+      }
+      await clearEditing('sale');
       setResult(data);
       setStep('done');
       onDone && onDone();

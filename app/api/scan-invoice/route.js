@@ -185,7 +185,17 @@ export async function POST(req) {
       scanError = 'no_ai_key';
     } else {
       try {
-        const raw = await geminiRead(imageB64, catalog);
+        // إعادة محاولة خفيفة — المجاني ليه سقف طلبات/دقيقة و35 في نفس الدقيقة (spec §8.5)
+        let raw = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            raw = await geminiRead(imageB64, catalog);
+            break;
+          } catch (e) {
+            if (attempt === 2) throw e;
+            await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          }
+        }
         scanned = true;
         lines = raw.map((r) => {
           const m = matchProduct(r.name, catalog);
