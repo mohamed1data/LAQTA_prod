@@ -69,6 +69,8 @@ console.log('== 04_confirm_rpcs ==');
 await step('04_confirm_rpcs.sql', () => db.exec(SQL('04_confirm_rpcs.sql')));
 console.log('== 06_sale_rpc ==');
 await step('06_sale_rpc.sql', () => db.exec(SQL('06_sale_rpc.sql')));
+console.log('== 07_manager ==');
+await step('07_manager.sql', () => db.exec(SQL('07_manager.sql')));
 
 if (failed) { console.log('\nفشل في الإنشاء — راجع الأخطاء فوق.'); process.exit(1); }
 
@@ -335,6 +337,30 @@ await step('create_sale يرفض: مدفوع > إجمالي', async () => {
     await db.query(`reset role`);
     await asPostgres();
   }
+});
+
+await step('manager_home: أرقام الشركة بعد البيع', async () => {
+  await asUser(muId);
+  const r = await db.query(`select manager_home() as h`);
+  const h = r.rows[0].h;
+  if (h.error) throw new Error(h.error);
+  // مبيعات:100 (يدوي) +240 (create_sale) =340
+  if (Number(h.month_sales) !== 340) throw new Error('month_sales = ' + h.month_sales);
+  if (Number(h.today_sales) !== 340) throw new Error('today_sales = ' + h.today_sales);
+  // المحصّل: مدفوع مبيعات (50+100) + تحصيل40 =190
+  if (Number(h.collected_month) !== 190) throw new Error('collected = ' + h.collected_month);
+  // الديون الآن: (100−50−40) + (240−100) =10+140=150
+  if (Number(h.outstanding) !== 150) throw new Error('outstanding = ' + h.outstanding);
+  // كل الفواتير المؤكّدة: بيع + تحصيل + بيع =3
+  if (Number(h.invoice_count) !== 3) throw new Error('invoice_count = ' + h.invoice_count);
+  if (!Array.isArray(h.by_rep) || h.by_rep.length < 1) throw new Error('by_rep فاضي');
+  if (Number(h.reps_active) < 1) throw new Error('reps_active = ' + h.reps_active);
+});
+
+await step('manager_home للمندوب → غير مصرح', async () => {
+  await asUser(ruId);
+  const r = await db.query(`select manager_home() as h`);
+  if (r.rows[0].h.error !== 'unauthorized') throw new Error(JSON.stringify(r.rows[0].h));
 });
 
 console.log(failed ? '\n⚠️ في اختبارات فشلت — راجعها فوق.' : '\n🎉 كل الاختبارات نجحت — السكيم والصلاحيات والدوال شغالة.');

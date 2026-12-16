@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { supabase, APP_NAME, CONFIGURED } from '../lib/supabase';
 import Logo from './Logo';
 import RepShell from './RepShell';
+import ManagerShell from './ManagerShell';
 
 // موجّه الأدوار: مؤسس / مدير / مندوب — بعد طلب واحد my_app_context()
 export default function App({ session }) {
@@ -40,6 +41,8 @@ export default function App({ session }) {
   if (ctx === undefined) return <div className="center muted">جاري التحميل…</div>;
 
   if (ctx.kind === 'rep') return <RepShell rep={ctx.rep} ctx={ctx} session={session} />;
+
+  if (ctx.kind === 'manager') return <ManagerShell session={session} ctx={ctx} />;
 
   const info = {
     founder: { title: 'لوحة المؤسس', desc: 'إنشاء الشركات والاشتراكات والإيقاف — في المرحلة5.' },

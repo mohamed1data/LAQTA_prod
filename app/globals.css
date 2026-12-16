@@ -470,3 +470,38 @@ input:focus, select:focus, textarea:focus {
     padding: 10mm !important;
   }
 }
+
+/* ==========================================================
+   لوحة الشركة (المرحلة3)
+   ========================================================== */
+.mrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  width: 100%;
+}
+.mrow .grow { flex: 1; min-width: 0; }
+.mrow .t { font-weight: 700; font-size: 15px; }
+.mrow .s { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.mrow .v { font-weight: 800; color: var(--pri-d); white-space: nowrap; }
+
+.badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--pri-l);
+  color: var(--pri-d);
+  vertical-align: middle;
+}
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.danger { background: var(--danger-bg); color: var(--danger); }
+.badge.gray { background: #eceff3; color: var(--muted); }
+
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.form-grid { display: flex; flex-direction: column; gap: 10px; }
