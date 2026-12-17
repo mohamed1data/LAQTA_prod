@@ -32,7 +32,23 @@ function norm(s) {
     .trim();
 }
 
-// مطابقة نص الفاتورة لأقرب صنف في الكتالوج: تام → يشمل → تداخل كلمات ≥0.6
+// تشابه حرفين (Dice bigrams) — للأخطاء الإملائية من الصورة: توينكز ≈ توينكيز
+function dice(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const A = [];
+  const B = [];
+  for (let i = 0; i < a.length - 1; i++) A.push(a.slice(i, i + 2));
+  for (let i = 0; i < b.length - 1; i++) B.push(b.slice(i, i + 2));
+  if (!A.length || !B.length) return 0;
+  const bc = {};
+  for (const g of B) bc[g] = (bc[g] || 0) + 1;
+  let hit = 0;
+  for (const g of A) if (bc[g] > 0) { hit++; bc[g]--; }
+  return (2 * hit) / (A.length + B.length);
+}
+
+// مطابقة نص الفاتورة لأقرب صنف في الكتالوج: تام → يشمل → تقريب إملائي ≥0.72 → تداخل كلمات ≥0.6
 function matchProduct(raw, products) {
   const n = norm(raw);
   if (!n) return null;
@@ -43,6 +59,17 @@ function matchProduct(raw, products) {
     return xn && (xn.includes(n) || n.includes(xn));
   });
   if (p) return p;
+  // تطابق تقريبي للأخطاء الإملائية (توينكز ← توينكيز): أفضل تشابه ≥0.72
+  let bestF = null;
+  let bestS = 0;
+  for (const x of products) {
+    const sc = dice(n, norm(x.name));
+    if (sc > bestS) {
+      bestS = sc;
+      bestF = x;
+    }
+  }
+  if (bestS >= 0.72) return bestF;
   const nt = new Set(n.split(' ').filter(Boolean));
   let best = null;
   let bestR = 0;

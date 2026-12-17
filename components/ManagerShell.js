@@ -211,17 +211,18 @@ export default function ManagerShell({ session, ctx }) {
 
   // ---------- تفاصيل مندوب: بضاعة العهدة + صور الاستلام ----------
   const [repDetail, setRepDetail] = useState(null);
+  const [linkItem, setLinkItem] = useState(null); // سطر غير مربوط هنربطه دلوقتي
+  const [linkQ, setLinkQ] = useState('');
 
-  async function openRepDetail(r) {
-    if (repDetail && repDetail.rep.id === r.id) { setRepDetail(null); return; }
-    setRepDetail({ rep: r, stock: undefined, photos: undefined });
+  async function fetchRepDetail(r) {
     const [{ data: stock }, { data: docs }, { data: unlinked }] = await Promise.all([
       supabase.from('rep_stock').select('name, unit, on_hand').eq('rep_id', r.id).order('name'),
       supabase
         .from('stock_doc_items')
-        .select('product_text, quantity, stock_docs!inner(rep_id)')
+        .select('id, product_text, quantity, stock_docs!inner(rep_id)')
         .eq('stock_docs.rep_id', r.id)
-        .is('product_id', null),
+        .is('product_id', null)
+        .limit(50),
       supabase
         .from('stock_docs')
         .select('id, photo_path, created_at, kind')
@@ -236,17 +237,34 @@ export default function ManagerShell({ session, ctx }) {
         return data?.signedUrl ? { id: d.id, url: data.signedUrl } : null;
       })
     );
-    const um = {};
-    (unlinked || []).forEach((x) => {
-      const k = x.product_text || 'غير معروف';
-      um[k] = (um[k] || 0) + Number(x.quantity);
-    });
     setRepDetail({
       rep: r,
       stock: stock || [],
       photos: photos.filter(Boolean),
-      unlinked: Object.entries(um).map(([name, qty]) => ({ name, qty })),
+      unlinked: unlinked || [],
     });
+  }
+
+  function openRepDetail(r) {
+    if (repDetail && repDetail.rep.id === r.id) { setRepDetail(null); return; }
+    setRepDetail({ rep: r, stock: undefined, photos: undefined });
+    fetchRepDetail(r);
+  }
+
+  function openLinkItem(u) {
+    setLinkItem(u);
+    setLinkQ('');
+    if (products === undefined) loadProducts();
+  }
+
+  async function confirmLink(pid) {
+    const { error } = await supabase
+      .from('stock_doc_items')
+      .update({ product_id: pid })
+      .eq('id', linkItem.id);
+    if (error) return setErr('فشل الربط: ' + error.message);
+    setLinkItem(null);
+    if (repDetail) fetchRepDetail(repDetail.rep);
   }
 
   async function resetRep(r) {
@@ -577,8 +595,17 @@ export default function ManagerShell({ session, ctx }) {
 
                     {repDetail.unlinked && repDetail.unlinked.length > 0 && (
                       <div className="banner warn" style={{ marginTop: 10 }}>
-                        📝 وصل بالنص بس ومش مربوط بالكتالوج (مش في العهدة):{' '}
-                        {repDetail.unlinked.map((u) => `${u.name} ×${num(u.qty)}`).join(' · ')}
+                        📝 وصل بالنص بس ومش في العهدة — <b>اضغط على الصنف لربطه بالكتالوج</b> (هيدخل على طول):{' '}
+                        {repDetail.unlinked.map((u) => (
+                          <button
+                            key={u.id}
+                            className="btn tiny"
+                            style={{ margin: 4 }}
+                            onClick={() => openLinkItem(u)}
+                          >
+                            {u.product_text || 'غير معروف'} ×{num(u.quantity)} 🔗
+                          </button>
+                        ))}
                       </div>
                     )}
 
@@ -616,6 +643,39 @@ export default function ManagerShell({ session, ctx }) {
             <div className="banner info">
               إيقاف مندوب = بيفتح التطبيق يشوف «حسابك موقوف» وبياناته محفوظة.
             </div>
+
+            {linkItem && (
+              <div className="modal-backdrop" onClick={() => setLinkItem(null)}>
+                <div className="modal" onClick={(e) => e.stopPropagation()}>
+                  <h2>🔗 ربط «{linkItem.product_text || 'غير معروف'}» ×{num(linkItem.quantity)}</h2>
+                  <p className="s" style={{ marginBottom: 8 }}>
+                    اختار الصنف من كتالوج الشركة — هيدخل عهدة المندوب على طول:
+                  </p>
+                  <input
+                    className="field"
+                    placeholder="🔍 بحث بالاسم…"
+                    value={linkQ}
+                    onChange={(e) => setLinkQ(e.target.value)}
+                    autoFocus
+                  />
+                  <div style={{ maxHeight: 260, overflowY: 'auto', margin: '8px 0' }}>
+                    {products === undefined && <div className="muted">جاري التحميل…</div>}
+                    {products && products.length === 0 && (
+                      <div className="muted">الكتالوج فاضي — أضف الصنف من تبويب الأصناف الأول.</div>
+                    )}
+                    {(products || [])
+                      .filter((pr) => !linkQ || pr.name.includes(linkQ))
+                      .map((pr) => (
+                        <button key={pr.id} className="rf-pick" style={{ width: '100%', marginBottom: 6 }} onClick={() => confirmLink(pr.id)}>
+                          <span className="pn">{pr.name}</span>
+                          <span className="pp">{money(pr.price)}</span>
+                        </button>
+                      ))}
+                  </div>
+                  <button className="btn ghost" onClick={() => setLinkItem(null)}>إلغاء</button>
+                </div>
+              </div>
+            )}
           </>
         )}
 
