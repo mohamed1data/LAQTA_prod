@@ -46,13 +46,23 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
   const [catErr, setCatErr] = useState(false);
 
   async function refreshCatalog() {
+    // المندوب يبيع من عهدته فقط — مش كل كتالوج الشركة
     const { data, error } = await supabase
-      .from('products')
-      .select('id, name, unit, price')
-      .eq('active', true)
-      .order('name')
-      .limit(500);
-    setCatalog(error ? [] : data || []);
+      .from('rep_stock')
+      .select('product_id, name, unit, price, on_hand')
+      .gt('on_hand', 0)
+      .order('name');
+    setCatalog(
+      error
+        ? []
+        : (data || []).map((r) => ({
+            id: r.product_id,
+            name: r.name,
+            unit: r.unit,
+            price: r.price,
+            on_hand: Number(r.on_hand),
+          }))
+    );
     setCatErr(false);
     setErr('');
   }
@@ -75,13 +85,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         .then(({ data, error }) => setClients(error ? [] : data || []));
     }
     if (step === 'items' && catalog === undefined) {
-      supabase
-        .from('products')
-        .select('id, name, unit, price')
-        .eq('active', true)
-        .order('name')
-        .limit(500)
-        .then(({ data, error }) => setCatalog(error ? [] : data || []));
+      refreshCatalog();
     }
   }, [step, clients, catalog]);
 
@@ -142,17 +146,24 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
 
   // ---------- خطوة3: الأصناف ----------
   function addItem(p) {
+    const max = Number(p.on_hand ?? Infinity);
     setCart((cs) => {
       const i = cs.findIndex((x) => x.product_id === p.id);
-      if (i >= 0) return cs.map((x, j) => (j === i ? { ...x, quantity: x.quantity + 1 } : x));
-      return [...cs, { product_id: p.id, name: p.name, quantity: 1 }];
+      if (i >= 0) {
+        if (cs[i].quantity >= max) return cs; // وصل للمتاح — مانزودش
+        return cs.map((x, j) => (j === i ? { ...x, quantity: x.quantity + 1 } : x));
+      }
+      return [...cs, { product_id: p.id, name: p.name, quantity: Math.min(1, max) }];
     });
   }
   function setQty(id, q2) {
+    const p = (catalog || []).find((x) => x.id === id);
+    const max = p ? Number(p.on_hand ?? Infinity) : Infinity;
+    const q3 = Math.min(q2, max); // مانبيعش أكتر من المتاح في العهدة
     setCart((cs) =>
-      q2 <= 0
+      q3 <= 0
         ? cs.filter((x) => x.product_id !== id)
-        : cs.map((x) => (x.product_id === id ? { ...x, quantity: q2 } : x))
+        : cs.map((x) => (x.product_id === id ? { ...x, quantity: q3 } : x))
     );
   }
 
@@ -195,7 +206,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         if (/product not found/i.test(error.message || '')) {
           setCatErr(true);
           return setErr(
-            `صنف في الفاتورة مش موجود في كتالوج «${tenantName || 'شركتك'}» — غالبًا الأصناف اتضافت بحساب شركة تانية أو إنها موقوفة. اضغط «تحديث الأصناف» وراجع القائمة.`
+            `صنف في الفاتورة مش متاح في عهدتك — اضغط «تحديث الأصناف» وراجع اللي استلمته.`
           );
         }
         return setErr(error.message);
@@ -370,13 +381,13 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         <div className="rf-body">
           {catalog === undefined && <div className="muted center-pad">جاري التحميل…</div>}
           {catalog !== undefined && shown.length === 0 && (
-            <div className="banner warn">مفيش أصناف — لازم شركة تضيف كتالوجها الأول.</div>
+            <div className="banner warn">مفيش بضاعة في عهدتك — أول ما تستلم فاتورة هتظهر الأصناف هنا.</div>
           )}
           <div className="cat-grid">
             {shown.map((p) => (
               <button key={p.id} className="cat-tile" onClick={() => addItem(p)}>
                 <span className="cn">{p.name}</span>
-                <span className="cu">{p.unit}</span>
+                <span className="cu">{p.unit} · متاح {num(p.on_hand)}</span>
               </button>
             ))}
           </div>

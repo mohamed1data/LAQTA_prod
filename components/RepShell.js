@@ -139,6 +139,9 @@ export default function RepShell({ rep, ctx, session }) {
 
   const stock = (home && home.stock) || [];
 
+  // مربع بالسالب/صفر → توضيح للمندوب
+  const [negInfo, setNegInfo] = useState(null);
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -235,7 +238,13 @@ export default function RepShell({ rep, ctx, session }) {
               {stock.length > 0 && (
                 <div className="tiles">
                   {stock.map((s) => (
-                    <div className={'tile' + (Number(s.on_hand) <= 0 ? ' low' : '')} key={s.product_id}>
+                    <div
+                      className={'tile' + (Number(s.on_hand) <= 0 ? ' low' : '')}
+                      key={s.product_id}
+                      style={Number(s.on_hand) <= 0 ? { cursor: 'pointer' } : undefined}
+                      title={Number(s.on_hand) <= 0 ? 'اضغط لتوضيح الرقم' : undefined}
+                      onClick={Number(s.on_hand) <= 0 ? () => setNegInfo(s) : undefined}
+                    >
                       <div className="tname">{s.name}</div>
                       <div className="tqty">{num(s.on_hand)}</div>
                     </div>
@@ -321,6 +330,35 @@ export default function RepShell({ rep, ctx, session }) {
           </button>
         ))}
       </nav>
+
+      {negInfo && (
+        <div className="modal-backdrop" onClick={() => setNegInfo(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{Number(negInfo.on_hand) < 0 ? '🟰 الرقم السالب ده إيه؟' : '✅ الصنف خلص'}</h2>
+            {Number(negInfo.on_hand) < 0 ? (
+              <>
+                <p>
+                  <b>{negInfo.name}</b> ظاهر عندك بالسالب (<b>{num(negInfo.on_hand)}</b>) — يعني إن على
+                  عهدتك منه <b>أقل من الصفر</b>.
+                </p>
+                <p className="muted">
+                  الأكتر سببًا: بعت منه أكتر مما استلمت فعلًا — إما <b>فاتورة استلام ناقصة أو متأخرة</b> أو{' '}
+                  <b>مرتجع اتسجّل عليك من غير استلام كافٍ</b>. الأرقام دي مش فيك:{' '}
+                  <b>كلّم المدير</b> يراجع فواتير الاستلام والمرتجع بتاعتك ويظبطها.
+                </p>
+              </>
+            ) : (
+              <p className="muted">
+                الكمية اللي عندك من <b>{negInfo.name}</b> وصلت صفر. أول ما تستلم فاتورة جديدة هترجع
+                متاحة للبيع.
+              </p>
+            )}
+            <button className="btn primary" onClick={() => setNegInfo(null)}>
+              تمام
+            </button>
+          </div>
+        </div>
+      )}
 
       {flow === 'receive' && (
         <ReceiveFlow session={session} onClose={closeFlow} draft={flowDraft} />
