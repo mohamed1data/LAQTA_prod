@@ -164,7 +164,7 @@ export async function POST(req) {
   const name = String(body.name || '').trim();
   const contact_name = String(body.contact_name || '').trim() || null;
   const contact_phone = String(body.contact_phone || '').trim() || null;
-  const trial_days = Math.min(365, Math.max(1, Number(body.trial_days) || 14));
+  const trial_days = Math.min(365, Math.max(1, Number(body.trial_days) || 7));
   const manager_email = String(body.manager_email || '').trim().toLowerCase();
   const manager_password = String(body.manager_password || '');
 

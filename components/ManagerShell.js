@@ -23,6 +23,10 @@ export default function ManagerShell({ session, ctx }) {
   const [tab, setTab] = useState('home');
   const [err, setErr] = useState('');
   const [notice, setNotice] = useState('');
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw1, setPw1] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
 
   const [home, setHome] = useState(null);
   const [footerPhone, setFooterPhone] = useState('');
@@ -109,6 +113,22 @@ export default function ManagerShell({ session, ctx }) {
 
   async function signOut() {
     await supabase.auth.signOut();
+  }
+
+  // ---------- تغيير باسورد الحساب (الأولي مؤقت من المؤسس) ----------
+  async function changeMyPw(e) {
+    e.preventDefault();
+    if (pw1.length < 6) return setErr('كلمة السر6 أحرف على الأقل');
+    if (pw1 !== pw2) return setErr('الباسوردين مش متطابقين');
+    setErr('');
+    setPwBusy(true);
+    const { error } = await supabase.auth.updateUser({ password: pw1 });
+    setPwBusy(false);
+    if (error) return setErr(error.message);
+    setPwOpen(false);
+    setPw1('');
+    setPw2('');
+    setNotice('تم تغيير باسوردك ✅ — احفظه في مكان آمن.');
   }
 
   // ---------- تليفون الفاتورة ----------
@@ -290,6 +310,7 @@ export default function ManagerShell({ session, ctx }) {
         <div className="brand"><Logo size={34} /><b>{APP_NAME}</b></div>
         <div className="who">
           <span className="muted">👤 {ctx.full_name || 'المدير'}</span>
+          <button className="btn tiny" onClick={() => { setErr(''); setPwOpen(true); }}>🔑 باسورد</button>
           <button className="btn tiny" onClick={signOut}>خروج</button>
         </div>
       </header>
@@ -617,6 +638,38 @@ export default function ManagerShell({ session, ctx }) {
                 )}
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ---------- تغيير باسورد الحساب ---------- */}
+      {pwOpen && (
+        <div className="modal-backdrop" onClick={() => !pwBusy && setPwOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>🔑 تغيير الباسورد</h2>
+            <p className="muted" style={{ fontSize: 13 }}>
+              الباسورد اللي وصلك من المؤسس مؤقت — حطّ هنا الباسورد بتاعك الخاص وسجّل دخول بعده بيه.
+            </p>
+            <form onSubmit={changeMyPw}>
+              <div className="form-grid">
+                <label>
+                  الباسورد الجديد *
+                  <input type="password" required minLength={6} value={pw1} onChange={(e) => setPw1(e.target.value)} autoFocus />
+                </label>
+                <label>
+                  تأكيد الباسورد *
+                  <input type="password" required minLength={6} value={pw2} onChange={(e) => setPw2(e.target.value)} />
+                </label>
+              </div>
+              <div className="row gap" style={{ marginTop: 6 }}>
+                <button type="button" className="btn ghost" disabled={pwBusy} onClick={() => setPwOpen(false)}>
+                  إلغاء
+                </button>
+                <button type="submit" className="btn primary grow" disabled={pwBusy}>
+                  {pwBusy ? 'جاري التغيير…' : 'حفظ الباسورد'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

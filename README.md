@@ -39,9 +39,9 @@ on conflict do nothing;
 ### 3) أول شركة + مديرها (يدويًا لحد ما تجهز لوحة المؤسس في المرحلة5)
 ```sql
 -- أ) من Auth أنشئ حساب مدير الشركة (Auto Confirm) — إيميله: manager@company.com
--- ب) أنشئ الشركة (التجربة14 يوم):
+-- ب) أنشئ الشركة (التجربة7 أيام):
 insert into tenants (name, is_trial, subscription_ends_at)
-values ('شركة النور للتوزيع', true, now() + interval '14 days')
+values ('شركة النور للتوزيع', true, now() + interval '7 days')
 returning id;   -- ← احتفظ بالـ id
 
 -- ج) اربط المدير بالشركة (استبدل القيم):
@@ -96,6 +96,13 @@ TEST_EMAIL=rep@test.com TEST_PASSWORD=··· node --env-file=.env.local scripts/
 - النت قطع وسط الإدخال → أول ما يرجع ببانر **«عندك محفوظ محليًا — ارفعها»** وزرار رفع تلقائي.
 - الصفحة اتقفلت وسط الفلو → ببانر **«عندك مسودة — تكمل؟»** بيرجّعك من مكانك.
 - المسودة **ما تتحذفش أبدًا** إلا بعد الرفع الناجح.
+
+## التسجيل العام (OTP على الإيميل — Brevo)
+1. **Brevo.com** → حساب مجاني → SMTP & API → اعمل **SMTP Key** (المستخدم/الباسورد).
+2. **Supabase Dashboard → Authentication → SMTP Settings** → الضيف بيانات Brevo (السيرفر `smtp-relay.brevo.com` منفذ587) وفعّلها — *البيانات دي بتتكتب عندك في الـDashboard مش في الكود*.
+3. **Authentication → Providers → Email** → علّم **Confirm email** ✅.
+4. **Authentication → Emails → Confirm signup** → تأكد فيه كود `{{ .Token }}` (الافتراضي موجود).
+5. من التطبيق: زرار **«سجّل شركتك»** في شاشة الدخول → الاسم/التليفون/الإيميل → كود OTP → **شركة تجربة7 أيام + حساب مدير** أوتوماتيك.
 
 ## هيكل الملفات
 ```

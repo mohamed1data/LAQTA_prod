@@ -42,6 +42,21 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
   // النتيجة
   const [result, setResult] = useState(null);
 
+  // صنف مش في كتالوج الشركة (الأكتر سببًا: أصناف شركة تانية أو موقوفة)
+  const [catErr, setCatErr] = useState(false);
+
+  async function refreshCatalog() {
+    const { data, error } = await supabase
+      .from('products')
+      .select('id, name, unit, price')
+      .eq('active', true)
+      .order('name')
+      .limit(500);
+    setCatalog(error ? [] : data || []);
+    setCatErr(false);
+    setErr('');
+  }
+
   const priceOf = (id) => {
     const p = (catalog || []).find((x) => x.id === id);
     return p ? Number(p.price) : 0;
@@ -177,6 +192,12 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
           onClose();
           return;
         }
+        if (/product not found/i.test(error.message || '')) {
+          setCatErr(true);
+          return setErr(
+            `صنف في الفاتورة مش موجود في كتالوج «${tenantName || 'شركتك'}» — غالبًا الأصناف اتضافت بحساب شركة تانية أو إنها موقوفة. اضغط «تحديث الأصناف» وراجع القائمة.`
+          );
+        }
         return setErr(error.message);
       }
       await clearEditing('sale');
@@ -258,6 +279,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         <div className="rf-top">
           <button className="btn tiny ghost" onClick={onClose}>✕ إلغاء</button>
           <span className="t">💰 بيع بضاعة</span>
+          <span className="muted" style={{ fontSize: 13, marginInlineStart: 'auto' }}>{tenantName}</span>
         </div>
         <div className="rf-body rf-center">
           <div className="big-emoji">📍</div>
@@ -343,6 +365,7 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         <div className="rf-top">
           <button className="btn tiny ghost" onClick={() => setStep('client')}>◀︎ رجوع</button>
           <span className="t">🏪 {client?.name}</span>
+          <span className="muted" style={{ fontSize: 13, marginInlineStart: 'auto' }}>{tenantName}</span>
         </div>
         <div className="rf-body">
           {catalog === undefined && <div className="muted center-pad">جاري التحميل…</div>}
@@ -451,8 +474,14 @@ export default function SaleWizard({ rep, tenantName, footerPhone, onClose, onDo
         <div className="rf-top">
           <button className="btn tiny ghost" onClick={() => setStep('pay')}>◀︎ رجوع</button>
           <span className="t">راجع الفاتورة</span>
+          <span className="muted" style={{ fontSize: 13, marginInlineStart: 'auto' }}>{tenantName}</span>
         </div>
         <div className="rf-body">
+          {catErr && (
+            <button className="btn ghost" onClick={refreshCatalog}>
+              🔄 تحديث الأصناف
+            </button>
+          )}
           <div className="card">
             <div className="sum-row">
               <span>المحل</span>

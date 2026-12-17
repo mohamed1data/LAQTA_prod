@@ -559,7 +559,7 @@ input:focus, select:focus, textarea:focus {
 
 /* --- موبايل --- */
 @media screen and (max-width: 640px) {
-  .content { padding: 12px; gap: 12px; }
+  .content { padding: 12px; padding-bottom: 84px; gap: 12px; }
   .topbar { padding: 10px 12px; }
   .card { padding: 14px; }
   .row.gap { gap: 8px; }
@@ -596,7 +596,7 @@ input:focus, select:focus, textarea:focus {
 @media screen and (min-width: 641px) {
   .shell { max-width: 780px; }
   .bottomnav { max-width: 780px; }
-  .content { padding: 18px; gap: 16px; }
+  .content { padding: 18px; padding-bottom: 84px; gap: 16px; }
   .topbar { padding: 12px 18px; }
   .kpis { gap: 12px; }
 
@@ -609,7 +609,7 @@ input:focus, select:focus, textarea:focus {
 @media screen and (min-width: 1024px) {
   .shell { max-width: 1060px; }
   .bottomnav { max-width: 1060px; }
-  .content { padding: 24px; gap: 18px; }
+  .content { padding: 24px; padding-bottom: 84px; gap: 18px; }
   .topbar { padding: 14px 24px; }
   .card { padding: 20px; }
   .card h2 { font-size: 19px; }

@@ -7,7 +7,7 @@ import Logo from './Logo';
 
 const TABS = [
   ['companies', '🏢', 'الشركات'],
-  ['renewals', '🔄', 'التجديدات'],
+  ['manage', '🛠️', 'الإدارة'],
 ];
 
 const STATES = {
@@ -37,6 +37,7 @@ export default function FounderShell({ session, ctx }) {
   const [delFor, setDelFor] = useState(null);
   const [delConfirm, setDelConfirm] = useState('');
   const [renewals, setRenewals] = useState(undefined);
+  const [contacts, setContacts] = useState({}); // tenant_id → contact_name/phone
 
   const loadHome = useCallback(() => {
     supabase.rpc('founder_home').then(({ data, error }) => {
@@ -44,6 +45,16 @@ export default function FounderShell({ session, ctx }) {
       if (data && data.error) return setErr('الحساب ده مش مؤسس.');
       setHome(data);
     });
+    // بيانات صاحب الشركة (اسم/تليفون) — tenants يقرأها المؤسس مباشرة
+    supabase
+      .from('tenants')
+      .select('id, contact_name, contact_phone')
+      .then(({ data, error }) => {
+        if (error || !data) return;
+        const m = {};
+        data.forEach((r) => { m[r.id] = r; });
+        setContacts(m);
+      });
   }, []);
 
   useEffect(() => {
@@ -51,7 +62,7 @@ export default function FounderShell({ session, ctx }) {
   }, [loadHome]);
 
   useEffect(() => {
-    if (tab !== 'renewals') return;
+    if (tab !== 'manage') return;
     supabase
       .from('subscription_renewals')
       .select('id, tenant_id, until_date, amount, note, created_at')
@@ -96,7 +107,7 @@ export default function FounderShell({ session, ctx }) {
     setMsg(`تم تجديد «${renewFor.name}» لحد ${data.until} (${data.days_left} يوم).`);
     setRenewFor(null);
     loadHome();
-    setTab('renewals');
+    setTab('manage');
   }
 
   async function createCompany(e) {
@@ -123,7 +134,7 @@ export default function FounderShell({ session, ctx }) {
           name: f.get('name'),
           contact_name: f.get('contact_name'),
           contact_phone: f.get('contact_phone'),
-          trial_days: Number(f.get('trial_days')) || 14,
+          trial_days: Number(f.get('trial_days')) || 7,
           manager_email: f.get('manager_email'),
           manager_password: f.get('manager_password'),
         }),
@@ -240,40 +251,87 @@ export default function FounderShell({ session, ctx }) {
               </div>
             </div>
 
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h2 style={{ margin: 0 }}>
+                🏢 الشركات{' '}
+                <span className="muted">
+                  ({k.companies_total ?? companies.length} · تجارب: {k.trials ?? '—'} · مناديب: {k.reps_total ?? '—'})
+                </span>
+              </h2>
+              <button className="btn primary" onClick={() => { setErr(''); setShowCreate(true); }}>
+                + شركة جديدة
+              </button>
+            </div>
+
+            {!home && <div className="muted">جاري التحميل…</div>}
+            {home && companies.length === 0 && (
+              <div className="card muted">مفيش شركات لسه — اعمل أول شركة.</div>
+            )}
+
+            {/* ملخص وتفاصيل كل شركة — بدون أزرار (الأزرار في تبويب الإدارة) */}
+            {companies.map((t) => {
+              const st = STATES[t.state] || STATES.active;
+              const c = contacts[t.id] || {};
+              const sub =
+                t.state === 'suspended'
+                  ? 'موقوف'
+                  : t.is_trial
+                    ? `تجربة — ${t.days_left ?? '—'} يوم متبقٍ`
+                    : t.ends_at
+                      ? `مشترك لحد ${String(t.ends_at).slice(0, 10)} — ${t.days_left ?? '—'} يوم`
+                      : 'بدون تاريخ انتهاء';
+              return (
+                <div className="card" key={t.id} style={{ padding: 14 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                    <b style={{ fontSize: 16.5 }}>{t.name}</b>
+                    <span className={`badge ${st[1]}`}>{st[0]}</span>
+                  </div>
+                  <div className="sum-row">
+                    <span>👤 صاحب الشركة</span>
+                    <b>{c.contact_name || '—'}</b>
+                  </div>
+                  <div className="sum-row">
+                    <span>📞 تليفونه</span>
+                    <b>{c.contact_phone || '—'}</b>
+                  </div>
+                  <div className="sum-row">
+                    <span>📧 إيميل الدخول</span>
+                    <b style={{ fontSize: 13 }}>{t.manager_email || '—'}</b>
+                  </div>
+                  <div className="sum-row">
+                    <span>📦 مناديب · فواتير</span>
+                    <b>{num(t.reps)} · {num(t.invoices)}</b>
+                  </div>
+                  <div className="sum-row" style={{ border: 'none' }}>
+                    <span>📅 الاشتراك</span>
+                    <b style={{ color: t.state === 'active' ? 'var(--pri-d)' : 'var(--danger)' }}>
+                      {sub}
+                    </b>
+                  </div>
+                </div>
+              );
+            })}
+          </>
+        )}
+
+        {tab === 'manage' && (
+          <>
             <div className="card">
-              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                <h2 style={{ margin: 0 }}>
-                  🏢 الشركات{' '}
-                  <span className="muted">
-                    ({k.companies_total ?? companies.length} · تجارب: {k.trials ?? '—'} · مناديب: {k.reps_total ?? '—'})
-                  </span>
-                </h2>
-                <button className="btn primary" onClick={() => { setErr(''); setShowCreate(true); }}>
-                  + شركة جديدة
-                </button>
-              </div>
-
+              <h2>🛠️ إدارة الشركات</h2>
+              <p className="muted" style={{ margin: '-4px 0 10px', fontSize: 13 }}>
+                تجديد · إيقاف/تفعيل · تغيير باسورد · حذف
+              </p>
               {!home && <div className="muted">جاري التحميل…</div>}
-              {home && companies.length === 0 && (
-                <div className="muted">مفيش شركات لسه — اعمل أول شركة.</div>
-              )}
-
+              {home && companies.length === 0 && <div className="muted">مفيش شركات.</div>}
               {companies.map((t) => {
                 const st = STATES[t.state] || STATES.active;
                 return (
                   <div className="mrow" key={t.id}>
                     <div className="grow">
                       <div className="t">{t.name}</div>
-                      <div className="s">
-                        {t.manager_email || '—'}
-                        {t.is_trial && <> · تجربة</>}
-                        {t.days_left != null && <> · {t.days_left} يوم متبقٍ</>}
-                      </div>
+                      <div className="s">{t.manager_email || '—'}</div>
                     </div>
                     <span className={`badge ${st[1]}`}>{st[0]}</span>
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      مناديب {num(t.reps)} · فواتير {num(t.invoices)}
-                    </span>
                     <span className="row-actions founder-act">
                       <button className="btn tiny" disabled={busy} onClick={() => setRenewFor(t)}>
                         🔄 تجديد
@@ -298,29 +356,27 @@ export default function FounderShell({ session, ctx }) {
                 );
               })}
             </div>
-          </>
-        )}
 
-        {tab === 'renewals' && (
-          <div className="card">
-            <h2>🔄 سجل التجديدات</h2>
-            {renewals === undefined && <div className="muted">جاري التحميل…</div>}
-            {renewals !== undefined && renewals.length === 0 && (
-              <div className="muted">لسه مفيش تجديدات.</div>
-            )}
-            {(renewals || []).map((r) => (
-              <div className="sum-row" key={r.id}>
-                <span>
-                  {nameOf(r.tenant_id)}{' '}
-                  <span className="muted">
-                    · لحد {r.until_date}
-                    {r.note ? ` · ${r.note}` : ''} · {dateTime(r.created_at)}
+            <div className="card">
+              <h2>🔄 سجل التجديدات</h2>
+              {renewals === undefined && <div className="muted">جاري التحميل…</div>}
+              {renewals !== undefined && renewals.length === 0 && (
+                <div className="muted">لسه مفيش تجديدات.</div>
+              )}
+              {(renewals || []).map((r) => (
+                <div className="sum-row" key={r.id}>
+                  <span>
+                    {nameOf(r.tenant_id)}{' '}
+                    <span className="muted">
+                      · لحد {r.until_date}
+                      {r.note ? ` · ${r.note}` : ''} · {dateTime(r.created_at)}
+                    </span>
                   </span>
-                </span>
-                <b style={{ color: 'var(--pri-d)' }}>{r.amount != null ? money(r.amount) : '—'}</b>
-              </div>
-            ))}
-          </div>
+                  <b style={{ color: 'var(--pri-d)' }}>{r.amount != null ? money(r.amount) : '—'}</b>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </main>
 
@@ -354,7 +410,7 @@ export default function FounderShell({ session, ctx }) {
                 </label>
                 <label>
                   مدة التجربة (يوم)
-                  <input name="trial_days" type="number" min={1} max={365} defaultValue={14} />
+                  <input name="trial_days" type="number" min={1} max={365} defaultValue={7} />
                 </label>
                 <label>
                   إيميل المدير (للدخول) *
