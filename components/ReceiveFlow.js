@@ -53,6 +53,7 @@ export default function ReceiveFlow({ session, onClose, draft }) {
   const [lines, setLines] = useState([]);
   const [result, setResult] = useState(null);
   const [picker, setPicker] = useState(false);
+  const [linkIdx, setLinkIdx] = useState(null); // فهرس السطر اللي هنربطه بالكتالوج
   const [cat, setCat] = useState(undefined); // undefined=تحميل · []=فارغ/خطأ · array
   const [catQ, setCatQ] = useState('');
 
@@ -175,6 +176,18 @@ export default function ReceiveFlow({ session, onClose, draft }) {
     );
   }
   function addProduct(p) {
+    if (linkIdx != null) {
+      const idx = linkIdx;
+      setLines((ls) =>
+        ls.map((l, j) =>
+          j === idx
+            ? { ...l, product_id: p.id, name: p.name, product_text: p.name, unit_price: p.price }
+            : l
+        )
+      );
+      setLinkIdx(null);
+      return;
+    }
     setLines((ls) => {
       const i = ls.findIndex((l) => l.product_id === p.id);
       if (i >= 0) {
@@ -189,7 +202,8 @@ export default function ReceiveFlow({ session, onClose, draft }) {
     });
   }
 
-  async function openPicker() {
+  async function openPicker(i = null) {
+    setLinkIdx(i);
     setPicker(true);
     if (cat !== undefined) return;
     const { data, error } = await supabase
@@ -372,6 +386,15 @@ export default function ReceiveFlow({ session, onClose, draft }) {
                   <button onClick={() => setQty(i, l.quantity - 1)} aria-label="ناقص">−</button>
                   <span className="q">{num(l.quantity)}</span>
                   <button onClick={() => setQty(i, l.quantity + 1)} aria-label="زائد">＋</button>
+                  {l.product_id == null && (
+                    <button
+                      onClick={() => openPicker(i)}
+                      title="اربط الصنف ده بكتالوج الشركة"
+                      style={{ background: 'var(--accent-bg)', color: 'var(--accent)', borderColor: '#f5cfc0' }}
+                    >
+                      🔗
+                    </button>
+                  )}
                   <button className="del" onClick={() => delLine(i)} aria-label="حذف">🗑</button>
                 </div>
                 <div className="money">
@@ -390,8 +413,9 @@ export default function ReceiveFlow({ session, onClose, draft }) {
 
           <button className="btn ghost" onClick={openPicker}>＋ إضافة صنف من الكتالوج</button>
           {unknownCount > 0 && (
-            <div className="banner info">
-              {unknownCount} صنف غير مطابق — سجّل بالنص زي ما هو (هيظهر في الفاتورة بدون سعر).
+            <div className="banner warn">
+              ⚠️ {unknownCount} صنف مش مربوط بالكتالوج — <b>مش هيدخل عهدة المندوب</b> ولا يتباع.{' '}
+              اضغط <b>🔗</b> جنبه واختار الصنف من الكتالوج (ولازم يكون الصنف مضاف عند الشركة الأول).
             </div>
           )}
 
@@ -399,7 +423,7 @@ export default function ReceiveFlow({ session, onClose, draft }) {
             <div className="rf-picker">
               <div className="rf-top">
                 <button className="btn tiny ghost" onClick={() => setPicker(false)}>◀︎ رجوع</button>
-                <span className="t">إضافة صنف</span>
+                <span className="t">{linkIdx == null ? 'إضافة صنف' : '🔗 ربط صنف بالكتالوج'}</span>
               </div>
               <div className="rf-body">
                 <input

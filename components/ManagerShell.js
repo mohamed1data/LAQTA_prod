@@ -215,8 +215,13 @@ export default function ManagerShell({ session, ctx }) {
   async function openRepDetail(r) {
     if (repDetail && repDetail.rep.id === r.id) { setRepDetail(null); return; }
     setRepDetail({ rep: r, stock: undefined, photos: undefined });
-    const [{ data: stock }, { data: docs }] = await Promise.all([
+    const [{ data: stock }, { data: docs }, { data: unlinked }] = await Promise.all([
       supabase.from('rep_stock').select('name, unit, on_hand').eq('rep_id', r.id).order('name'),
+      supabase
+        .from('stock_doc_items')
+        .select('product_text, quantity, stock_docs!inner(rep_id)')
+        .eq('stock_docs.rep_id', r.id)
+        .is('product_id', null),
       supabase
         .from('stock_docs')
         .select('id, photo_path, created_at, kind')
@@ -231,7 +236,17 @@ export default function ManagerShell({ session, ctx }) {
         return data?.signedUrl ? { id: d.id, url: data.signedUrl } : null;
       })
     );
-    setRepDetail({ rep: r, stock: stock || [], photos: photos.filter(Boolean) });
+    const um = {};
+    (unlinked || []).forEach((x) => {
+      const k = x.product_text || 'غير معروف';
+      um[k] = (um[k] || 0) + Number(x.quantity);
+    });
+    setRepDetail({
+      rep: r,
+      stock: stock || [],
+      photos: photos.filter(Boolean),
+      unlinked: Object.entries(um).map(([name, qty]) => ({ name, qty })),
+    });
   }
 
   async function resetRep(r) {
@@ -557,6 +572,13 @@ export default function ManagerShell({ session, ctx }) {
                             <div className="tqty">{st2.on_hand}</div>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {repDetail.unlinked && repDetail.unlinked.length > 0 && (
+                      <div className="banner warn" style={{ marginTop: 10 }}>
+                        📝 وصل بالنص بس ومش مربوط بالكتالوج (مش في العهدة):{' '}
+                        {repDetail.unlinked.map((u) => `${u.name} ×${num(u.qty)}`).join(' · ')}
                       </div>
                     )}
 
