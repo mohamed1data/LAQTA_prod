@@ -215,34 +215,69 @@ export default function ManagerShell({ session, ctx }) {
   const [linkQ, setLinkQ] = useState('');
 
   async function fetchRepDetail(r) {
-    const [{ data: stock }, { data: docs }, { data: unlinked }] = await Promise.all([
-      supabase.from('rep_stock').select('name, unit, on_hand').eq('rep_id', r.id).order('name'),
-      supabase
-        .from('stock_doc_items')
-        .select('id, product_text, quantity, stock_docs!inner(rep_id)')
-        .eq('stock_docs.rep_id', r.id)
-        .is('product_id', null)
-        .limit(50),
-      supabase
+    let stock = [];
+    let photos = [];
+    let failed = false;
+
+    //1) البضاعة أولًا — دايمًا نعرضها
+    try {
+      const { data, error } = await supabase
+        .from('rep_stock')
+        .select('name, unit, on_hand')
+        .eq('rep_id', r.id)
+        .order('name');
+      if (error) failed = true;
+      else stock = data || [];
+    } catch {
+      failed = true;
+    }
+
+    //2) الصور تانيًا
+    try {
+      const { data: docs, error } = await supabase
         .from('stock_docs')
         .select('id, photo_path, created_at, kind')
         .eq('rep_id', r.id)
         .not('photo_path', 'is', null)
         .order('created_at', { ascending: false })
-        .limit(12),
-    ]);
-    const photos = await Promise.all(
-      (docs || []).map(async (d) => {
-        const { data } = await supabase.storage.from('invoices').createSignedUrl(d.photo_path, 3600);
-        return data?.signedUrl ? { id: d.id, url: data.signedUrl } : null;
-      })
-    );
-    setRepDetail({
-      rep: r,
-      stock: stock || [],
-      photos: photos.filter(Boolean),
-      unlinked: unlinked || [],
-    });
+        .limit(12);
+      if (error) failed = true;
+      else {
+        photos = (
+          await Promise.all(
+            (docs || []).map(async (d) => {
+              try {
+                const { data } = await supabase.storage
+                  .from('invoices')
+                  .createSignedUrl(d.photo_path, 3600);
+                return data?.signedUrl ? { id: d.id, url: data.signedUrl } : null;
+              } catch {
+                return null;
+              }
+            })
+          )
+        ).filter(Boolean);
+      }
+    } catch {
+      failed = true;
+    }
+
+    // اللوحة تمتلئ على طول — مانسيبش «جاري التحميل» عالق
+    setRepDetail({ rep: r, stock, photos, unlinked: [], loadFailed: failed });
+
+    //3) الأصناف غير المربوطة بعدها ومستقلة — لو فشلت مش هتوقف اللوحة
+    try {
+      const { data: un, error } = await supabase
+        .from('stock_doc_items')
+        .select('id, product_text, quantity, stock_docs!inner(rep_id)')
+        .eq('stock_docs.rep_id', r.id)
+        .is('product_id', null)
+        .limit(50);
+      const rows = error ? [] : un || [];
+      setRepDetail((d) => (d && d.rep.id === r.id ? { ...d, unlinked: rows } : d));
+    } catch {
+      setRepDetail((d) => (d && d.rep.id === r.id ? { ...d, unlinked: [] } : d));
+    }
   }
 
   function openRepDetail(r) {
@@ -578,6 +613,9 @@ export default function ManagerShell({ session, ctx }) {
                 {repDetail && repDetail.rep.id === r.id && (
                   <div className="card" style={{ padding: 12, marginTop: 6 }}>
                     <h2 style={{ fontSize: 15 }}>📦 بضاعة {r.name} (العهدة)</h2>
+                    {repDetail.loadFailed && (
+                      <div className="banner danger">تعذّر تحميل كل البيانات — اقفل اللوحة واضغط تاني.</div>
+                    )}
                     {repDetail.stock === undefined && <div className="muted">جاري التحميل…</div>}
                     {repDetail.stock && repDetail.stock.length === 0 && (
                       <div className="muted">مفيش بضاعة على عهدته.</div>

@@ -279,13 +279,13 @@ export default function Login() {
           <div className="big-emoji">📧</div>
           <h1>كود التأكيد</h1>
           <p className="muted sub">
-            ابعتنا كود من6 أرقام على <b dir="ltr">{cleanEmail()}</b> — افتح إيميلك واكتبه هنا.
+            ابعتنا كود على <b dir="ltr">{cleanEmail()}</b> — افتح إيميلك واكتبه هنا (بيكون6 أو8 أرقام).
           </p>
 
           <label className="field">
             <span>الكود</span>
             <input
-              dir="ltr" inputMode="numeric" maxLength={6}
+              dir="ltr" inputMode="numeric" maxLength={8}
               className="otp-input"
               value={otp}
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
@@ -313,7 +313,7 @@ export default function Login() {
             </button>
           )}
 
-          <button className="btn primary big" disabled={busy || otp.length !== 6}>
+          <button className="btn primary big" disabled={busy || otp.length < 6 || otp.length > 8}>
             {busy ? 'جاري التحقق…' : 'تأكيد وتفعيل ✅'}
           </button>
 
