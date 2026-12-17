@@ -625,3 +625,10 @@ input:focus, select:focus, textarea:focus {
 
 /* --- شريط التنقل: بعدد الأزرار فعليًا (مندوب4 · مؤسس2) --- */
 .bottomnav { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+
+/* ===== تصغير صفوف الإدارة (طلب2026-12) ===== */
+.mrow.compact { padding: 8px 10px; gap: 8px; }
+.mrow.compact .t { font-size: 14px; }
+.mrow.compact .s { font-size: 12px; }
+.founder-act { width: 150px; gap: 4px; }
+.founder-act .btn { min-height: 30px; padding: 3px 6px; font-size: 12.5px; border-radius: 8px; }

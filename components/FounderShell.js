@@ -38,6 +38,7 @@ export default function FounderShell({ session, ctx }) {
   const [delConfirm, setDelConfirm] = useState('');
   const [renewals, setRenewals] = useState(undefined);
   const [contacts, setContacts] = useState({}); // tenant_id → contact_name/phone
+  const [openId, setOpenId] = useState(null); // تفاصيل الشركة المفتوحة
 
   const loadHome = useCallback(() => {
     supabase.rpc('founder_home').then(({ data, error }) => {
@@ -268,49 +269,64 @@ export default function FounderShell({ session, ctx }) {
               <div className="card muted">مفيش شركات لسه — اعمل أول شركة.</div>
             )}
 
-            {/* ملخص وتفاصيل كل شركة — بدون أزرار (الأزرار في تبويب الإدارة) */}
-            {companies.map((t) => {
-              const st = STATES[t.state] || STATES.active;
-              const c = contacts[t.id] || {};
-              const sub =
-                t.state === 'suspended'
-                  ? 'موقوف'
-                  : t.is_trial
-                    ? `تجربة — ${t.days_left ?? '—'} يوم متبقٍ`
-                    : t.ends_at
-                      ? `مشترك لحد ${String(t.ends_at).slice(0, 10)} — ${t.days_left ?? '—'} يوم`
-                      : 'بدون تاريخ انتهاء';
-              return (
-                <div className="card" key={t.id} style={{ padding: 14 }}>
-                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
-                    <b style={{ fontSize: 16.5 }}>{t.name}</b>
-                    <span className={`badge ${st[1]}`}>{st[0]}</span>
+            {/* صفوف صغيرة: اسم الشركة + صاحبها — الضغط يفتح التفاصيل */}
+            {!home && <div className="muted">جاري التحميل…</div>}
+            {home && companies.length === 0 && (
+              <div className="card muted">مفيش شركات لسه — اعمل أول شركة.</div>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {companies.map((t) => {
+                const st = STATES[t.state] || STATES.active;
+                const c = contacts[t.id] || {};
+                const open = openId === t.id;
+                const sub =
+                  t.state === 'suspended'
+                    ? 'موقوف'
+                    : t.is_trial
+                      ? `تجربة — ${t.days_left ?? '—'} يوم متبقٍ`
+                      : t.ends_at
+                        ? `مشترك لحد ${String(t.ends_at).slice(0, 10)} — ${t.days_left ?? '—'} يوم`
+                        : 'بدون تاريخ انتهاء';
+                return (
+                  <div key={t.id}>
+                    <div
+                      className="mrow"
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setOpenId(open ? null : t.id)}
+                    >
+                      <div className="grow">
+                        <div className="t">{t.name}</div>
+                        <div className="s">👤 {c.contact_name || 'صاحب الشركة'}</div>
+                      </div>
+                      <span className={`badge ${st[1]}`}>{st[0]}</span>
+                      <span className="muted" style={{ fontSize: 12 }}>{open ? '▲' : '▼'}</span>
+                    </div>
+                    {open && (
+                      <div className="card" style={{ padding: 12, marginTop: 8 }}>
+                        <div className="sum-row">
+                          <span>📞 تليفون صاحب الشركة</span>
+                          <b>{c.contact_phone || '—'}</b>
+                        </div>
+                        <div className="sum-row">
+                          <span>📧 إيميل الدخول</span>
+                          <b style={{ fontSize: 13 }}>{t.manager_email || '—'}</b>
+                        </div>
+                        <div className="sum-row">
+                          <span>📦 مناديب · فواتير</span>
+                          <b>{num(t.reps)} · {num(t.invoices)}</b>
+                        </div>
+                        <div className="sum-row" style={{ border: 'none' }}>
+                          <span>📅 الاشتراك</span>
+                          <b style={{ color: t.state === 'active' ? 'var(--pri-d)' : 'var(--danger)' }}>
+                            {sub}
+                          </b>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="sum-row">
-                    <span>👤 صاحب الشركة</span>
-                    <b>{c.contact_name || '—'}</b>
-                  </div>
-                  <div className="sum-row">
-                    <span>📞 تليفونه</span>
-                    <b>{c.contact_phone || '—'}</b>
-                  </div>
-                  <div className="sum-row">
-                    <span>📧 إيميل الدخول</span>
-                    <b style={{ fontSize: 13 }}>{t.manager_email || '—'}</b>
-                  </div>
-                  <div className="sum-row">
-                    <span>📦 مناديب · فواتير</span>
-                    <b>{num(t.reps)} · {num(t.invoices)}</b>
-                  </div>
-                  <div className="sum-row" style={{ border: 'none' }}>
-                    <span>📅 الاشتراك</span>
-                    <b style={{ color: t.state === 'active' ? 'var(--pri-d)' : 'var(--danger)' }}>
-                      {sub}
-                    </b>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </>
         )}
 
@@ -326,7 +342,7 @@ export default function FounderShell({ session, ctx }) {
               {companies.map((t) => {
                 const st = STATES[t.state] || STATES.active;
                 return (
-                  <div className="mrow" key={t.id}>
+                  <div className="mrow compact" key={t.id}>
                     <div className="grow">
                       <div className="t">{t.name}</div>
                       <div className="s">{t.manager_email || '—'}</div>

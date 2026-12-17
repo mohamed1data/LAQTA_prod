@@ -9,9 +9,9 @@
 --   3) سجّل دخول على التطبيق بـ rep@test.com → «📦 استلام بضاعة».
 -- ============================================================
 
--- 1) الشركة (لو مش موجودة) — تجربة14 يوم
+-- 1) الشركة (لو مش موجودة) — تجربة7 أيام
 insert into tenants (name, is_trial, subscription_ends_at)
-select 'شركة النور للتوزيع', true, now() + interval '14 days'
+select 'شركة النور للتوزيع', true, now() + interval '7 days'
 where not exists (select 1 from tenants where name = 'شركة النور للتوزيع');
 
 -- 2) المندوب (لو حساب Auth جاهز ومش مرتبط لمندوب تاني)

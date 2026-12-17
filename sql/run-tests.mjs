@@ -78,7 +78,7 @@ if (failed) { console.log('\nفشل في الإنشاء — راجع الأخط�
 
 // ---------- بيانات اختبار ----------
 const T = await db.query(`insert into tenants (name, is_trial, subscription_ends_at)
-  values ('شركة تجريبية', true, now() + interval '14 days') returning id`);
+  values ('شركة تجريبية', true, now() + interval '7 days') returning id`);
 const tenantId = T.rows[0].id;
 
 const FU = await db.query(`insert into auth.users (email) values ('founder@x.com') returning id`);

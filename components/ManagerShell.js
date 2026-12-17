@@ -209,6 +209,31 @@ export default function ManagerShell({ session, ctx }) {
     loadReps();
   }
 
+  // ---------- تفاصيل مندوب: بضاعة العهدة + صور الاستلام ----------
+  const [repDetail, setRepDetail] = useState(null);
+
+  async function openRepDetail(r) {
+    if (repDetail && repDetail.rep.id === r.id) { setRepDetail(null); return; }
+    setRepDetail({ rep: r, stock: undefined, photos: undefined });
+    const [{ data: stock }, { data: docs }] = await Promise.all([
+      supabase.from('rep_stock').select('name, unit, on_hand').eq('rep_id', r.id).order('name'),
+      supabase
+        .from('stock_docs')
+        .select('id, photo_path, created_at, kind')
+        .eq('rep_id', r.id)
+        .not('photo_path', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(12),
+    ]);
+    const photos = await Promise.all(
+      (docs || []).map(async (d) => {
+        const { data } = await supabase.storage.from('invoices').createSignedUrl(d.photo_path, 3600);
+        return data?.signedUrl ? { id: d.id, url: data.signedUrl } : null;
+      })
+    );
+    setRepDetail({ rep: r, stock: stock || [], photos: photos.filter(Boolean) });
+  }
+
   async function resetRep(r) {
     setErr('');
     const password = rForm.password || '';
@@ -479,12 +504,18 @@ export default function ManagerShell({ session, ctx }) {
 
             <div className="rf-lines">
               {(reps || []).map((r) => (
-                <div className="mrow" key={r.id} style={{ opacity: r.active ? 1 : 0.55 }}>
-                  <div className="grow">
+                <div key={r.id}>
+                <div className="mrow" style={{ opacity: r.active ? 1 : 0.55 }}>
+                  <div
+                    className="grow"
+                    style={{ cursor: 'pointer' }}
+                    title="اضغط لعرض بضاعته وصور استلامه"
+                    onClick={() => openRepDetail(r)}
+                  >
                     <div className="t">
-                      {r.name} {!r.active && <span className="badge danger">موقوف</span>}
+                      👁️ {r.name} {!r.active && <span className="badge danger">موقوف</span>}
                     </div>
-                    <div className="s">{r.email || '—'}</div>
+                    <div className="s">{r.email || '—'} · اضغط لعرض البضاعة والصور</div>
                   </div>
                   {!r.auth_user_id && <span className="badge warn">بدون دخول</span>}
                   <div className="row-actions">
@@ -509,6 +540,54 @@ export default function ManagerShell({ session, ctx }) {
                       {r.active ? '⏸' : '▶️'}
                     </button>
                   </div>
+                </div>
+
+                {repDetail && repDetail.rep.id === r.id && (
+                  <div className="card" style={{ padding: 12, marginTop: 6 }}>
+                    <h2 style={{ fontSize: 15 }}>📦 بضاعة {r.name} (العهدة)</h2>
+                    {repDetail.stock === undefined && <div className="muted">جاري التحميل…</div>}
+                    {repDetail.stock && repDetail.stock.length === 0 && (
+                      <div className="muted">مفيش بضاعة على عهدته.</div>
+                    )}
+                    {repDetail.stock && repDetail.stock.length > 0 && (
+                      <div className="tiles">
+                        {repDetail.stock.map((st2, i) => (
+                          <div className={'tile' + (Number(st2.on_hand) <= 0 ? ' low' : '')} key={i}>
+                            <div className="tname">{st2.name}</div>
+                            <div className="tqty">{st2.on_hand}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <h2 style={{ fontSize: 15, marginTop: 12 }}>📸 صور استلامه</h2>
+                    {repDetail.photos === undefined && <div className="muted">جاري التحميل…</div>}
+                    {repDetail.photos && repDetail.photos.length === 0 && (
+                      <div className="muted">مفيش صور مرفوعة.</div>
+                    )}
+                    {repDetail.photos && repDetail.photos.length > 0 && (
+                      <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                        {repDetail.photos.map((ph) => (
+                          <img
+                            key={ph.id}
+                            src={ph.url}
+                            alt=""
+                            loading="lazy"
+                            onClick={() => window.open(ph.url, '_blank')}
+                            style={{
+                              height: 84,
+                              borderRadius: 8,
+                              border: '1px solid var(--line)',
+                              cursor: 'zoom-in',
+                              flex: '0 0 auto',
+                              objectFit: 'cover',
+                            }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 </div>
               ))}
             </div>
