@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { supabase, APP_NAME, CONFIGURED } from '../lib/supabase';
+import { authGuard } from '../lib/authGuard';
 import Logo from './Logo';
 
 const genPw = () => {
@@ -12,6 +13,7 @@ const genPw = () => {
 // شاشة الدخول + التسجيل العام (OTP بريدي → تجربة7 أيام)
 export default function Login() {
   const [mode, setMode] = useState('login'); // login | signup | otp | done
+  const [pw, setPw] = useState(''); // كلمة مرور اللي المستخدم يختارها بنفسه
 
   // دخول
   const [email, setEmail] = useState('');
@@ -55,13 +57,15 @@ export default function Login() {
     if (phone.replace(/\D/g, '').length < 10) return setErr('اكتب رقم تليفون صحيح (10 أرقام على الأقل).');
     setBusy(true);
     setErr('');
-    const password = genPw();
+    authGuard.ignore = true; // مانسيبش الشاشة تتبدل وإحنا بنعمل الحساب
+    const password = pw.length >= 8 ? pw : genPw();
     const { data, error } = await supabase.auth.signUp({
       email: cleanEmail(),
       password,
       options: { data: { full_name: ownerName, phone, company_name: companyName } },
     });
     if (error) {
+      authGuard.ignore = false;
       const m = String(error.message || '');
       if (/already registered/i.test(m)) setErr('الإيميل ده مسجّل بالفعل — سجّل دخول بدل كده.');
       else if (/rate/i.test(m)) setErr('كترت المحاولات — استنى شوية وجرّب تاني.');
@@ -77,6 +81,7 @@ export default function Login() {
       await finishSignup(data.session.access_token);
       return;
     }
+    authGuard.ignore = false;
     setOtp('');
     setMode('otp');
     setBusy(false);
@@ -87,12 +92,14 @@ export default function Login() {
     e.preventDefault();
     setBusy(true);
     setErr('');
+    authGuard.ignore = true; // الجلسة المؤقتة ما تنقلبش الشاشة
     const { data, error } = await supabase.auth.verifyOtp({
       email: cleanEmail(),
       token: otp.trim(),
       type: 'signup',
     });
     if (error) {
+      authGuard.ignore = false;
       setErr(/expired/i.test(String(error.message || '')) ? 'الكود انتهى — اطلب كود جديد.' : 'الكود مش مظبوط — جرب تاني.');
       setBusy(false);
       return;
@@ -103,6 +110,7 @@ export default function Login() {
   async function resend() {
     setErr('');
     setBusy(true);
+    authGuard.ignore = true;
     const { error } = await supabase.auth.signUp({ email: cleanEmail(), password: pendingPw });
     setBusy(false);
     if (error && /already registered/i.test(String(error.message || ''))) {
@@ -114,6 +122,7 @@ export default function Login() {
       setErr('');
       alert('اتبعت كود جديد على إيميلك ✅');
     }
+    authGuard.ignore = false;
   }
 
   // ---------- إنشاء الشركة بعد التأكيد ----------
@@ -127,10 +136,12 @@ export default function Login() {
       return;
     }
     const ok = await callSignup(token);
+    authGuard.ignore = false;
     if (ok) {
       setShownPw(pendingPw);
       setMode('done');
     }
+    // فشل → نفضل في شاشة الكود مع الرسالة وزارار إعادة المحاولة (من غير رجوع ل login)
   }
 
   async function callSignup(token) {
@@ -163,12 +174,16 @@ export default function Login() {
   }
 
   async function enterApp() {
+    authGuard.ignore = false;
     setBusy(true);
     setErr('');
     const { error } = await supabase.auth.signInWithPassword({ email: cleanEmail(), password: shownPw });
     if (error) setErr('مش قادر أدخل دلوقتي — جرب كمان شوية.');
     setBusy(false);
   }
+
+  // لو الشاشة اتقفلت بأي سبب — نشيل الحماية
+  useEffect(() => () => { authGuard.ignore = false; }, []);
 
   // ===================== العرض =====================
   return (
@@ -214,7 +229,7 @@ export default function Login() {
             <button
               type="button"
               className="btn tiny"
-              onClick={() => { setErr(''); setMode('signup'); }}
+              onClick={() => { authGuard.ignore = false; setErr(''); setMode('signup'); }}
             >
               سجّل شركتك 🚀
             </button>
@@ -259,6 +274,15 @@ export default function Login() {
             />
           </label>
 
+          <label className="field">
+            <span>كلمة المرور (8 حروف على الأقل) *</span>
+            <input
+              type="password" dir="ltr" placeholder="••••••••"
+              value={pw} onChange={(e) => setPw(e.target.value)}
+              required minLength={8} autoComplete="new-password"
+            />
+          </label>
+
           {err && <div className="banner danger">{err}</div>}
 
           <button className="btn primary big" disabled={busy}>
@@ -267,7 +291,7 @@ export default function Login() {
 
           <p className="muted foot" style={{ marginTop: 10 }}>
             عندك حساب؟{' '}
-            <button type="button" className="btn tiny" onClick={() => { setErr(''); setMode('login'); }}>
+            <button type="button" className="btn tiny" onClick={() => { authGuard.ignore = false; setErr(''); setMode('login'); }}>
               رجوع للدخول
             </button>
           </p>
@@ -318,7 +342,7 @@ export default function Login() {
           </button>
 
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 10 }}>
-            <button type="button" className="btn tiny ghost" disabled={busy} onClick={() => { setErr(''); setMode('signup'); }}>
+            <button type="button" className="btn tiny ghost" disabled={busy} onClick={() => { authGuard.ignore = false; setErr(''); setMode('signup'); }}>
               ◀︎ رجوع
             </button>
             <button type="button" className="btn tiny ghost" disabled={busy} onClick={resend}>
